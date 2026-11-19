@@ -1,0 +1,7 @@
+.agents/
+.claude/
+.codex/
+node_modules/
+.next/
+.env
+.env.local
