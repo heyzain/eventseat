@@ -1,0 +1,54 @@
+# EventSeat local development
+
+Prerequisites for workstation checks are Node.js 24.22.3 or newer in the Node 24 line, npm 11, and npm registry access. Run from the repository root.
+
+## Verify on Windows without Docker
+
+If the lockfile is absent, run `npm install --package-lock-only --ignore-scripts` with registry access and review the generated lockfile. Then run:
+
+~~~powershell
+npm ci
+npm audit --audit-level=high
+npm run lint
+npm run typecheck
+npm run build
+npm run test:unit
+~~~
+
+These commands require no local `.env`. For the database and service checks, the hosted GitHub Actions workflow copies `.env.example` to a temporary `.env`, starts disposable PostgreSQL and Redis, and runs migrations, real database tests, and smoke tests. This path requires no repository secrets for Step 1. Commit the lockfile so CI can use `npm ci`.
+
+## Run service checks locally with existing services
+
+If you already have a disposable PostgreSQL server and Redis, create `.env` from `.env.example` and replace the example URLs. Provision the PostgreSQL database names, roles, grants and search paths shown in `infra/postgres/init.sql`. Use separate development and test databases. The migrations expect `eventseat_migrator`, and the integration suite checks the role names and the `eventseat_test` database.
+
+| Environment variables | Used by |
+|---|---|
+| `MIGRATOR_DATABASE_URL` | `npm run db:migrate` against the development database |
+| `API_DATABASE_URL`, `WORKER_DATABASE_URL`, `REDIS_URL` | API and worker dependency readiness checks |
+| `TEST_DATABASE_URL`, `TEST_API_DATABASE_URL`, `TEST_WORKER_DATABASE_URL` | PostgreSQL integration tests on the same test server, as migrator, API and worker respectively |
+
+The test suite applies the migration twice to a new random schema, checks constraints and permissions, and drops the schema it created. Run `npm run db:migrate` and `npm run test:integration` before starting the services. The five standalone password variables in the example configure the Compose containers. You can omit them when using existing services. Keep `.env` local. Stripe credentials come with the payment phase.
+
+If using Compose locally, copy `.env.example` to `.env` and run `docker compose up -d --wait` before the migration and integration commands.
+
+After building, start each process in its own terminal at the repository root:
+
+| Service | Start | Health |
+|---|---|---|
+| Web | `npm run start:web` | `http://127.0.0.1:3000/healthz` |
+| API | `npm run start:api` | `http://127.0.0.1:3001/healthz` and `/readyz` |
+| Worker | `npm run start:worker` | `http://127.0.0.1:3002/healthz` and `/readyz` |
+
+Run `npm run smoke` from a fourth terminal. Use `npm run dev:web`, `npm run dev:api` or `npm run dev:worker` during development. The concurrency, E2E and load commands report a missing suite until tests are added. A test command accepts explicit test files after `--`.
+
+## Add a migration
+
+The baseline uses reviewed custom SQL in a Drizzle journal. Generate the next custom migration with npm run db:generate:custom -- --name=<name>, review the SQL and keep the TypeScript schema in sync. Extend the real database tests when adding a constraint. Apply migrations through `npm run db:migrate` with the migration role. The runner serializes migration execution using a PostgreSQL session lock. The included bootstrap, test and CI workflows target disposable databases.
+
+Stop the processes with Ctrl+C and use `docker compose down` to stop local dependencies.
+
+## Step 2 account setup
+
+Copy the account settings from `.env.example` into your local settings if you already had an `.env`. Open the web app at `http://127.0.0.1:3000` so it matches `WEB_ORIGIN`. For a different origin, update the config explicitly. Next.js forwards browser API requests to `EVENTSEAT_API_ORIGIN` (default `http://127.0.0.1:3001`). PostgreSQL and Redis must be running and migrations applied before testing account flows.
+
+For local capture only, the worker places verification and reset messages in `artifacts/mail`. Open the link from the matching JSON message. The files contain live local links and are Git-ignored. The example mail signing key is for loopback development. Production requires an HTTPS origin, a private key, an actual email delivery adapter, and trusted ingress per-client throttling. The API currently uses the socket peer as the address key. Behind the Next proxy, the address budget is shared.
