@@ -64,7 +64,14 @@ body {
 .event-button:disabled { cursor: not-allowed; opacity: .6; }
 :where(.discover-shell, .discovery-header) :focus-visible { outline: 2px solid var(--eventseat-accent); outline-offset: 3px; }
 .skip-link { position: fixed; top: .75rem; left: .75rem; z-index: 5; background: var(--eventseat-accent); color: var(--eventseat-accent-ink); padding: .75rem; }
-.skip-link:not(:focus) { clip-path: inset(50%); }
+.skip-link:not(:focus) {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
 .discovery-search, .organizer-panel, .event-card, .event-detail {
   border: 1px solid var(--eventseat-border);
   border-radius: 1.25rem;

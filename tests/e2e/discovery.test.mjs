@@ -106,21 +106,24 @@ test('discovery keyboard access, responsive layout, and newest filter wins', { t
   }
   await send('Page.navigate', { url: base });
   await until(() => evaluate("document.querySelector('h3')?.textContent === 'Opening concert'"), 'Server-rendered event is missing');
-  // A warm Chrome tab can retain its sequential focus starting point across navigation.
-  // Focus the body explicitly so TAB exercises the first page control in every run.
   await send('Page.bringToFront');
-  assert.equal(await evaluate(`(() => {
-    document.body.tabIndex = -1;
-    document.body.focus();
-    return document.activeElement === document.body;
-  })()`), true);
+  await until(() => evaluate("document.readyState === 'complete'"), 'Discovery document did not finish loading');
+  assert.equal(await evaluate(`Array.from(document.querySelectorAll('a[href], button, input, select, [tabindex]'))
+    .find((node) => node.tabIndex >= 0 && !node.disabled && node.getClientRects().length)?.textContent`), 'Skip to events');
 
-  async function pressKey(key, windowsVirtualKeyCode) {
+  // Begin at the first header link, so reverse-tab tests keyboard access
+  // independently of the headless browser's initial focus navigation point.
+  assert.equal(await evaluate(`(() => {
+    const headerLink = document.querySelector('header a[href="/"]');
+    headerLink?.focus();
+    return headerLink === document.activeElement;
+  })()`), true);
+  async function pressKey(key, windowsVirtualKeyCode, modifiers = 0) {
     for (const type of ['rawKeyDown', 'keyUp']) {
-      await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode });
+      await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode, modifiers });
     }
   }
-  await pressKey('Tab', 9);
+  await pressKey('Tab', 9, 8);
   assert.equal(await evaluate('document.activeElement.textContent'), 'Skip to events');
   await pressKey('Enter', 13);
   await until(() => evaluate("document.activeElement.id === 'events'"), 'Skip link did not focus the event results');
