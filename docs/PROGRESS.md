@@ -76,7 +76,7 @@ The December 3 results below supersede the earlier install and compiler blockers
 
 ## Step 2 — Identity and scoped permissions
 
-Status: implemented in the working tree. The owner reported a successful Windows build. The PostgreSQL/Redis integration gate is pending. Baseline is Step 1 CI commit `06e0d35`.
+Status: Step 2 verified on step-2-identity at `b1d6973`. Baseline is Step 1 CI commit `06e0d35`.
 
 - 2A adds email/password signup and sign-in, verification and resend, password reset, session rotation/revocation, logout, account profile, and a local verification/reset mail capture worker. PostgreSQL stores hashed token identifiers. Redis limits account requests and auth writes validate the configured browser origin.
 - 2B adds server-side organization membership and event staff guards, invitations, serialized owner changes and an append-only audit log. Organization scope follows the session and database membership. Gate access follows an active assignment for the requested event. The actual admission/check-in route remains in Step 6.
@@ -84,4 +84,6 @@ Status: implemented in the working tree. The owner reported a successful Windows
 - `npm run test:integration` stopped at missing TEST_DATABASE_URL. `node --env-file=.env.example scripts/run-tests.mjs integration` reached the disposable PostgreSQL connection attempt and received ECONNREFUSED at 127.0.0.1:5432. The migration replay, account lifecycle, access/audit and Redis integration assertions are authored and still require a live runner.
 - Independent review assessed scope, transaction ordering and safe defaults. It found missing verification resend, stale invitation reactivation and shared proxy address throttling. Resend and invitation fixes have regression assertions. Production needs a trusted ingress per-client rate limit and a delivery provider. The current application limits use the socket peer and account key, and do not trust caller-supplied forwarding headers.
 - The differential review and sharp-edges references were available and applied to the auth/authz change. Insecure-defaults was not available in the selected environment or repository skill inventory.
-- No dependency or lockfile change. No Step 2 commit under the verification gate. The owner reported that the full build passed in Windows CMD. Next verification is the disposable PostgreSQL/Redis suite, followed by the auth and RBAC checkpoints and updated AC-01 evidence.
+- No dependency or lockfile change. The owner reported that the full build passed in Windows CMD, then committed and pushed the combined Step 2 verification checkpoint.
+- GitHub Actions Verify #3 passed in 1m 27s on step-2-identity at b1d6973, as shown in the owner screenshot. The workflow covers Windows build, PostgreSQL migration and replay, PostgreSQL/Redis account and RBAC integration, and service smoke. [GitHub Actions](https://github.com/heyzain/eventseat/actions)
+- Step 2 AC-01 assertions passed in CI. Later event management and operations surfaces extend the criterion in Steps 3 and 6. The next planned milestone is Step 3, organizer publishing and discovery.
