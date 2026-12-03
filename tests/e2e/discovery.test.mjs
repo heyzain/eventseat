@@ -21,6 +21,11 @@ test('discovery keyboard access, responsive layout, and newest filter wins', { t
   const chrome = process.env.BROWSER_EXECUTABLE;
   assert.ok(chrome, 'Set BROWSER_EXECUTABLE to Chromium or Chrome');
   let olderRequested = false;
+  const organizationId = 'f138e091-9545-4fa9-9b13-4d72cd4f036c';
+  const organizerPaths = ['/api/organizations', `/api/organizations/${organizationId}/publishing/venues`,
+    `/api/organizations/${organizationId}/events`];
+  const organizerRequests = new Map();
+  const session = { name: 'eventseat_session', value: 'synthetic-e2e' };
   const mock = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     const q = url.searchParams.get('q');
@@ -29,13 +34,14 @@ test('discovery keyboard access, responsive layout, and newest filter wins', { t
       await delay(1200);
     }
     response.setHeader('Content-Type', 'application/json');
-    if (url.pathname === '/api/organizations') {
-      response.end(JSON.stringify({ items: [{ id: 'f138e091-9545-4fa9-9b13-4d72cd4f036c',
-        name: 'Example Organization', verified_status: 'APPROVED', member_role: 'OWNER' }] }));
-      return;
-    }
-    if (url.pathname.startsWith('/api/organizations/')) {
-      response.end(JSON.stringify({ items: [] }));
+    if (organizerPaths.includes(url.pathname)) {
+      const authenticated = request.headers.cookie === `${session.name}=${session.value}`;
+      organizerRequests.set(url.pathname, authenticated);
+      if (!authenticated) response.statusCode = 401;
+      const items = authenticated && url.pathname === '/api/organizations'
+        ? [{ id: organizationId, name: 'Example Organization', verified_status: 'APPROVED', member_role: 'OWNER' }]
+        : [];
+      response.end(JSON.stringify({ items }));
       return;
     }
     const items = [{
@@ -144,10 +150,24 @@ test('discovery keyboard access, responsive layout, and newest filter wins', { t
   await delay(1400);
   assert.equal(await evaluate("document.querySelector('h3')?.textContent"), 'Newer concert');
 
-  await send('Network.setCookie', { name: 'eventseat_session', value: 'synthetic-e2e', url: base });
+  const organizerUrl = base + '/organizer';
+  const { success } = await send('Network.setCookie', { ...session, url: organizerUrl, path: '/', httpOnly: true });
+  assert.equal(success, true, 'Chrome rejected the Organizer session cookie');
+  const { cookies } = await send('Network.getCookies', { urls: [organizerUrl] });
+  assert.ok(cookies.some(({ name, value }) => name === session.name && value === session.value),
+    'Chrome did not store the session cookie for the Organizer URL');
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 1, mobile: false });
-  await send('Page.navigate', { url: base + '/organizer' });
-  await until(() => evaluate("document.querySelector('h1')?.textContent === 'Organizer workspace' && document.querySelector('input[name=name]')"), 'Organizer form was not rendered');
+  const navigation = await send('Page.navigate', { url: organizerUrl });
+  assert.equal(navigation.errorText, undefined, 'Chrome could not navigate to the Organizer page');
+  await until(() => evaluate("location.pathname === '/organizer' && document.readyState === 'complete'"),
+    'Organizer page did not finish loading');
+  for (const path of organizerPaths) {
+    assert.equal(organizerRequests.get(path), true, `Organizer API did not receive the session at ${path}`);
+  }
+  assert.equal(await evaluate("document.querySelector('h1')?.textContent"), 'Organizer workspace');
+  assert.equal(await evaluate(`Array.from(document.querySelectorAll('.organizer-panel input[name=name]')).some(
+    (input) => input.getClientRects().length > 0 && Array.from(input.labels).some((label) => label.textContent.trim() === 'Venue name')
+  )`), true, 'Organizer did not render the labelled Venue name field');
   assert.equal(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true);
   assert.equal(await evaluate("Array.from(document.querySelectorAll('.organizer-panel input,.organizer-panel select')).every((input) => input.labels.length > 0)"), true);
 });
