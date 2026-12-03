@@ -1,0 +1,15 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-canvas: var(--eventseat-canvas);
+  --color-foreground: var(--eventseat-text);
+  --color-accent: var(--eventseat-accent);
+}
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  @apply min-h-screen bg-canvas text-foreground antialiased;
+}

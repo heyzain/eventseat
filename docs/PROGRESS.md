@@ -29,3 +29,41 @@ As of 2026-11-20 in Asia/Karachi. Step 0 documentation drafted and pending owner
 - Application tests, migrations, builds, deployment and release checks have no Step 0 result. No application code, packages or commits added.
 - Owner selected Stripe-hosted Checkout and stable Next.js 16.x App Router. The observed stable patch is 16.4.6, to be rechecked at Step 1. Launch market, settlement, payment policy and other Step 0 decisions still await approval. Next action is owner review of Step 0. Step 1 starts only after approval and the approved docs checkpoint.
 
+## Step 1 — Scaffold and database foundation
+
+Status: Windows install and build verified by the owner. PostgreSQL integration and service smoke remain pending. Step 1 changes are in the index and worktree. No Step 1 commit yet.
+
+- 1A adds the Next.js 16 App Router, dedicated Node TypeScript API and worker, npm workspaces, a strict compiler configuration, lint and CI, and loopback PostgreSQL/Redis services. The worker exposes readiness and has no job handlers in this slice. [Local setup and verification](LOCAL-DEVELOPMENT.md).
+- 1B adds the Drizzle identity, organization, venue/seat-map and event/staff tables and the first forward migration. The migration role owns DDL. The API role has table-specific read/write grants. The worker has schema usage until its first job. The integration test exercises a fresh schema, replay, tenant-scoped FK rejection, restrictive deletes and role boundaries. Feature schemas and state transitions remain in their planned slices.
+- Official release metadata showed Next.js 16.4.6, Node 24.22.3 security release and PostgreSQL 18.7. The manifests use these Step 0 lines and stable dependency candidates, with TypeScript 6.0.3 pending toolchain confirmation. The local Windows runner reports Node 24.14.0 and npm 11.9.0. Exact peer resolution and advisory results are outstanding.
+
+| Command or check | Actual result |
+|---|---|
+| `node --test --test-isolation=none tests/unit/readiness.test.mjs` | Red before implementation with missing readiness module, then two tests passed. Default subprocess test isolation hit EPERM in this session. |
+| `npm run test:unit` | PASS, 2/2 after the independent review fixes. |
+| `npm run test:e2e` | Expected exit 1 with an explicit missing-suite message after the runner fix. No browser tests exist at this milestone. |
+| `node --check` on non-TSX authored JS/TS, JSON parsing, and `git diff --check` | PASS. These are syntax and diff checks. |
+| `npm view next@16.4.6 version --offline=false` | Registry request failed with ECONNREFUSED in the restricted session. |
+| `npm install --package-lock-only --ignore-scripts` | ENOTCACHED resolving npm metadata. No lockfile produced. |
+| `npm ci` and `npm audit --audit-level=high` | EUSAGE and ENOLOCK respectively. Both require the lockfile. |
+| `npm run lint`, `npm run typecheck`, `npm run build` | Blocked. ESLint and TypeScript binaries are unavailable without dependencies. |
+| `npm run test:integration` and `npm run db:migrate` | Blocked at import of pg and drizzle-orm respectively. No migration applied and no real PostgreSQL assertions executed. |
+| `docker compose config --quiet` | Docker command unavailable. Compose startup and built-service smoke are pending. |
+
+Independent spec/code review checked schema and migration parity, role privileges and the tooling. Addressed unbounded migration lock acquisition, Next.js declaration generation, loopback web binding, test database identity validation, and misleading zero-test success. `git diff --cached --check` had an empty index to inspect. A staged review and both local checkpoint commits follow successful verification.
+
+The December 3 results below supersede the earlier install and compiler blockers on the owner terminal.
+
+### 2026-12-03 — Lockfile generated
+
+- The owner generated the root package-lock.json from the EventSeat directory. Its root package name and engine requirements match package.json. npm ci --dry-run --ignore-scripts --no-audit --offline accepted the lockfile. This run did not install packages.
+- The owner's online npm run reported four moderate findings. Advisory names and production exposure still require the online audit reports. The offline audit cannot replace that evidence.
+- npm run test:unit passed 2/2. The current shell reports Node 24.14.0 and npm 11.9.0. The repository requires Node 24.22.3 or newer within 24.x.
+- Next verification uses supported Node 24, a full npm ci, online audit, lint, typecheck and build. GitHub Actions remains the planned PostgreSQL and Redis check path.
+
+### 2026-12-03 — Windows verification
+
+- Owner CMD, Node 24.23.0: npm ci installed 404 packages. Lint initially passed with one PostCSS default-export warning. Typecheck and the Next.js 16.4.6 production build passed, including the health route. Retained the Next.js-generated TypeScript settings.
+- Follow-up in the shared workspace: named the PostCSS config export and re-ran lint cleanly. Typecheck passed and unit tests passed 2/2. The restricted session recompiled the Next.js app but failed to spawn its build worker with EPERM. The successful full build evidence is from owner CMD before the equivalent config-export cleanup.
+- Owner online npm audit --omit=dev found zero vulnerabilities. Full npm audit reported four moderate entries in the GHSA-67mh-4wv8-2f99 dependency chain. npm explain confirmed drizzle-kit 0.31.11 → @esbuild-kit/esm-loader → @esbuild-kit/core-utils → esbuild 0.18.20. The advisory concerns the esbuild development server. EventSeat uses this tooling for migration generation and does not start that server. The forced audit fix would downgrade drizzle-kit to 0.18.1. No forced dependency change was applied.
+- PostgreSQL and Redis were unavailable at their local default ports. Migration replay, database role checks and three-service smoke remain pending on GitHub Actions Verify or a runner with disposable PostgreSQL and Redis. No push or deployment was performed.

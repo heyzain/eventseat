@@ -1,0 +1,16 @@
+{
+  "name": "@eventseat/db",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "generate:custom": "drizzle-kit generate --custom" },
+  "dependencies": {
+    "drizzle-orm": "0.45.4",
+    "pg": "8.23.1",
+    "redis": "6.3.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.15.6",
+    "drizzle-kit": "0.31.11"
+  }
+}

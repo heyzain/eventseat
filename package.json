@@ -1,0 +1,41 @@
+{
+  "name": "eventseat",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=24.22.3 <25",
+    "npm": ">=11 <12"
+  },
+  "scripts": {
+    "dev:web": "npm run dev -w @eventseat/web",
+    "dev:api": "node --env-file-if-exists=.env apps/api/src/main.ts",
+    "dev:worker": "node --env-file-if-exists=.env apps/worker/src/main.ts",
+    "start:web": "npm run start -w @eventseat/web",
+    "start:api": "node --env-file-if-exists=.env dist/apps/api/src/main.js",
+    "start:worker": "node --env-file-if-exists=.env dist/apps/worker/src/main.js",
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json --noEmit && npm run typecheck -w @eventseat/web",
+    "build": "tsc -p tsconfig.json && npm run build -w @eventseat/web",
+    "test": "npm run test:unit && npm run test:integration",
+    "test:unit": "node --env-file-if-exists=.env scripts/run-tests.mjs unit",
+    "test:integration": "node --env-file-if-exists=.env scripts/run-tests.mjs integration",
+    "test:concurrency": "node --env-file-if-exists=.env scripts/run-tests.mjs concurrency",
+    "test:e2e": "node --env-file-if-exists=.env scripts/run-tests.mjs e2e",
+    "test:load": "node --env-file-if-exists=.env scripts/run-tests.mjs load",
+    "db:generate:custom": "npm run generate:custom -w @eventseat/db --",
+    "db:migrate": "node --env-file-if-exists=.env packages/db/src/run-migrations.ts",
+    "smoke": "node --env-file-if-exists=.env scripts/smoke.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "eslint": "9.39.4",
+    "eslint-config-next": "16.4.6",
+    "pg": "8.23.1",
+    "typescript": "6.0.3"
+  }
+}
