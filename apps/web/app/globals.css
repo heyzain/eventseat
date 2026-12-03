@@ -13,3 +13,126 @@
 body {
   @apply min-h-screen bg-canvas text-foreground antialiased;
 }
+
+.discovery-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  margin-inline: auto;
+  max-width: 90rem;
+  min-height: 4.25rem;
+  padding: .75rem clamp(1rem, 4vw, 3rem);
+  border-bottom: 1px solid var(--eventseat-border);
+}
+.discovery-header nav { color: var(--eventseat-secondary); }
+.discovery-header a:hover, .event-results a:hover { color: var(--eventseat-accent); }
+.discover-shell { max-width: 90rem; margin-inline: auto; padding-inline: clamp(1rem, 4vw, 3rem); }
+.event-hero {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 1.2rem;
+  min-height: clamp(21rem, 39vw, 33rem);
+  padding: clamp(1.5rem, 5vw, 5rem);
+  margin-inline: calc(clamp(1rem, 4vw, 3rem) * -1);
+  background: var(--eventseat-surface) url('/discover-hero.webp') center / cover no-repeat;
+  position: relative;
+  isolation: isolate;
+}
+.event-hero::before { position: absolute; inset: 0; content: ''; background: var(--eventseat-canvas); opacity: .46; z-index: -1; }
+.event-hero h1 { font-size: clamp(2.85rem, 7vw, 5.25rem); line-height: .98; letter-spacing: -.045em; font-weight: 750; }
+.event-hero h1 span { color: var(--eventseat-accent); }
+.event-hero p { max-width: 28rem; }
+.event-button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: end;
+  min-height: 2.75rem;
+  border: 1px solid transparent;
+  padding: .6rem 1rem;
+  background: var(--eventseat-accent);
+  color: var(--eventseat-accent-ink);
+  border-radius: .75rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.event-button:hover, .event-results a.event-button:hover { color: var(--eventseat-accent-ink); filter: brightness(1.08); }
+.event-button:disabled { cursor: not-allowed; opacity: .6; }
+:where(.discover-shell, .discovery-header) :focus-visible { outline: 2px solid var(--eventseat-accent); outline-offset: 3px; }
+.skip-link { position: fixed; top: .75rem; left: .75rem; z-index: 5; background: var(--eventseat-accent); color: var(--eventseat-accent-ink); padding: .75rem; }
+.skip-link:not(:focus) {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+.discovery-search, .organizer-panel, .event-card, .event-detail {
+  border: 1px solid var(--eventseat-border);
+  border-radius: 1.25rem;
+  background-color: var(--eventseat-surface);
+}
+.discovery-search {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)) auto;
+  gap: 1rem;
+  position: relative;
+  margin-top: -1.5rem;
+  padding: 1.15rem;
+}
+:where(.discovery-search, .organizer-panel) label { display: grid; min-width: 0; gap: .35rem; font-size: .875rem; font-weight: 600; align-content: start; }
+:where(.discovery-search, .organizer-panel) :is(input:not([type='checkbox']), select, textarea) {
+  min-width: 0;
+  width: 100%;
+  min-height: 2.75rem;
+  background: var(--eventseat-elevated);
+  color: var(--eventseat-text);
+  border: 1px solid var(--eventseat-border);
+  border-radius: .75rem;
+  padding: .5rem .7rem;
+  font-size: 1rem;
+}
+.discovery-categories { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; padding-block: 1.25rem; }
+.discovery-categories a { border: 1px solid var(--eventseat-border); padding: .55rem .9rem; border-radius: 99px; }
+.discovery-categories [aria-current='true'] { color: var(--eventseat-accent-ink); background: var(--eventseat-accent); }
+.event-results { display: grid; gap: 1.2rem; padding-block: 1rem 3rem; }
+.event-results p a { text-decoration: underline; }
+.event-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+.event-card { display: flex; flex-direction: column; align-items: start; gap: 1.25rem; min-height: 13rem; padding: 1.25rem; overflow-wrap: anywhere; }
+.event-card h3 a:focus-visible { border-radius: .25rem; }
+.event-muted { color: var(--eventseat-secondary); }
+.sale-label { display: inline-block; width: fit-content; border: 1px solid var(--eventseat-border); border-radius: 99px; padding: .25rem .65rem; font-size: .8125rem; }
+.sale-live { color: var(--eventseat-accent); }
+.event-detail { display: grid; gap: 1rem; padding: clamp(1rem, 4vw, 2.5rem); overflow-wrap: anywhere; }
+.placeholder-card { background: var(--eventseat-elevated); }
+.organizer-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 1rem; }
+.organizer-panel { display: grid; gap: 1rem; min-width: 0; padding: clamp(1rem, 3vw, 1.75rem); }
+.organizer-form, .organizer-list { display: grid; gap: .9rem; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; align-items: end; }
+.organizer-actions { display: flex; flex-wrap: wrap; gap: .65rem; }
+.organizer-panel fieldset { min-width: 0; border: 1px solid var(--eventseat-border); border-radius: .75rem; padding: .65rem; }
+.organizer-panel legend { padding-inline: .35rem; font-weight: 600; }
+.organizer-panel summary { cursor: pointer; min-height: 2rem; }
+.organizer-panel .check-label { display: flex; align-items: center; gap: .65rem; }
+.tier-row { margin-bottom: .75rem; }
+@media (max-width: 56rem) {
+  .event-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .discovery-search { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .organizer-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 36rem) {
+  .event-grid, .discovery-search, .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .event-hero { background-position: 54% center; }
+  .event-hero::before { opacity: .65; }
+  .discovery-header { align-items: start; }
+  .discovery-header nav { font-size: .875rem; }
+}
+
+.seat-preview { position: relative; min-height: 8rem; margin: .75rem 0; border: 1px solid var(--eventseat-border); border-radius: .75rem; }
+.preview-seat { position: absolute; width: .52rem; height: .52rem; border-radius: 50%; background: var(--eventseat-secondary); }
+.preview-seat.accessible { background: var(--eventseat-accent); border-radius: 0; }

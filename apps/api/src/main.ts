@@ -1,3 +1,6 @@
+import { discoveryStore } from '../../../packages/db/src/discovery-store.ts';
+import { eventPublishingStore } from '../../../packages/db/src/event-publishing-store.ts';
+import { venueStore } from '../../../packages/db/src/venue-store.ts';
 import { apiRoutes } from './routes/router.ts';
 import { accountConfig } from '../../../packages/core/src/identity/config.ts';
 import { identityService } from '../../../packages/core/src/identity/service.ts';
@@ -16,6 +19,7 @@ const routes = apiRoutes(
   accessStore(dependencies.pool),
   (operation, address, email) => limitAccountRequest(config.redisUrl, operation, address, email),
   account.origin,
+  { venues: venueStore(dependencies.pool), events: eventPublishingStore(dependencies.pool), discovery: discoveryStore(dependencies.pool) },
 );
 const server = createHealthServer('api', dependencies, routes);
 server.requestTimeout = 10_000;

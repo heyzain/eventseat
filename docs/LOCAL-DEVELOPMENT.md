@@ -52,3 +52,9 @@ Stop the processes with Ctrl+C and use `docker compose down` to stop local depen
 Copy the account settings from `.env.example` into your local settings if you already had an `.env`. Open the web app at `http://127.0.0.1:3000` so it matches `WEB_ORIGIN`. For a different origin, update the config explicitly. Next.js forwards browser API requests to `EVENTSEAT_API_ORIGIN` (default `http://127.0.0.1:3001`). PostgreSQL and Redis must be running and migrations applied before testing account flows.
 
 For local capture only, the worker places verification and reset messages in `artifacts/mail`. Open the link from the matching JSON message. The files contain live local links and are Git-ignored. The example mail signing key is for loopback development. Production requires an HTTPS origin, a private key, an actual email delivery adapter, and trusted ingress per-client throttling. The API currently uses the socket peer as the address key. Behind the Next proxy, the address budget is shared.
+
+## Step 3 publishing and discovery
+
+The organizer workspace is at `/organizer`. The account can create an organization, a venue and a layout draft. Save the layout before publishing its immutable version. Use that version to configure every section's pricing, save the event draft, then publish it from an approved organization. CI uses disposable organization approval fixtures. Production approval remains an admin operation.
+
+The public catalog is at `/`. Use the URL-backed search and category filters, then open an event's details. The Chrome smoke test can run after `npm run build`. Set `BROWSER_EXECUTABLE` to a local Chrome or Chromium executable and run `npm run test:e2e`. The test starts its own Next.js process and uses an isolated browser profile and synthetic service responses. Verify CI also runs the real PostgreSQL publishing and discovery assertions.

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import { Client } from 'pg';
+import { publishingFlows } from './publishing-flows.mjs';
 import { accountFlows } from './account-flows.mjs';
 import { migrateDatabase } from '../../packages/db/src/migrate.ts';
 
@@ -17,7 +18,7 @@ function hasCode(code, constraint) {
   return (error) => error.code === code && (!constraint || error.constraint === constraint);
 }
 
-test('fresh migration, replay, tenant constraints and least-privilege roles', { timeout: 30000 }, async (t) => {
+test('fresh migration, replay, tenant constraints and least-privilege roles', { timeout: 60000 }, async (t) => {
   const migrator = testUrl('TEST_DATABASE_URL', 'eventseat_migrator');
   const apiUrl = testUrl('TEST_API_DATABASE_URL', 'eventseat_api');
   const workerUrl = testUrl('TEST_WORKER_DATABASE_URL', 'eventseat_worker');
@@ -50,15 +51,15 @@ test('fresh migration, replay, tenant constraints and least-privilege roles', { 
 
   const expectedTables = [
     '__drizzle_migrations', 'account_mail', 'account_sessions', 'account_tokens', 'audit_log',
-    'event_staff_assignments', 'events', 'organization_invites', 'organization_members',
-    'organizations', 'seat_map_versions', 'users', 'venues',
+    'event_inventory', 'event_seats', 'event_staff_assignments', 'events', 'ga_tier_inventory', 'organization_invites', 'organization_members',
+    'organizations', 'seat_map_versions', 'ticket_tiers', 'users', 'venue_seats', 'venue_sections', 'venues',
   ];
   const tables = await owner.query(
     "SELECT table_name FROM information_schema.tables WHERE table_schema = $1 ORDER BY table_name",
     [schema],
   );
   assert.deepEqual(tables.rows.map((row) => row.table_name), expectedTables);
-  assert.equal((await owner.query('SELECT count(*)::integer AS total FROM __drizzle_migrations')).rows[0].total, 3);
+  assert.equal((await owner.query('SELECT count(*)::integer AS total FROM __drizzle_migrations')).rows[0].total, 4);
 
   await api.connect();
   await worker.connect();
@@ -104,5 +105,8 @@ test('fresh migration, replay, tenant constraints and least-privilege roles', { 
   );
   await t.test('account lifecycle, cross-tenant access and exact gate assignment', async (subtest) => {
     await accountFlows(subtest, { schema, owner, apiUrl, workerUrl, event, venueA, orgA, orgB, user });
+  });
+  await t.test('versioned venue publication, isolated event inventory and public discovery', async (subtest) => {
+    await publishingFlows(subtest, { schema, owner, apiUrl, orgB, user });
   });
 });

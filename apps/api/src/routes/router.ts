@@ -3,6 +3,8 @@ import { AccessError } from '../../../../packages/core/src/identity/credentials.
 import type { identityService } from '../../../../packages/core/src/identity/service.ts';
 import { requirePrincipal } from '../../../../packages/core/src/access/policy.ts';
 import type { accessStore } from '../../../../packages/db/src/access-store.ts';
+import { publishingRoute } from './publishing.ts';
+import type { Publishing } from './publishing.ts';
 import { assertOrigin, readSessionCookie, sessionCookie, sessionSeconds } from './auth-http.ts';
 
 type Identity = ReturnType<typeof identityService>;
@@ -14,13 +16,13 @@ function reply(response: ServerResponse, status: number, data: object) {
   response.writeHead(status).end(JSON.stringify(data));
 }
 
-async function body(request: IncomingMessage): Promise<Record<string, unknown>> {
+async function body(request: IncomingMessage, max = 4096): Promise<Record<string, unknown>> {
   if (request.headers['content-type']?.split(';')[0] !== 'application/json') throw new AccessError(415, 'invalid_content_type');
   const bytes: Buffer[] = [];
   let length = 0;
   for await (const block of request.iterator({ destroyOnReturn: false })) {
     length += block.length;
-    if (length > 4096) {
+    if (length > max) {
       request.resume();
       throw new AccessError(413, 'body_too_large');
     }
@@ -56,7 +58,7 @@ function identifier(value: unknown) {
   return value.toLowerCase();
 }
 
-export function apiRoutes(identity: Identity, access: Access, limit: Limit, origin: string) {
+export function apiRoutes(identity: Identity, access: Access, limit: Limit, origin: string, publishing?: Publishing) {
   const secure = origin.startsWith('https:');
   return async (request: IncomingMessage, response: ServerResponse) => {
     const path = request.url?.split('?')[0] ?? '';
@@ -114,6 +116,10 @@ export function apiRoutes(identity: Identity, access: Access, limit: Limit, orig
         }
       }
 
+      if (publishing && (path.startsWith('/api/discover') || path.includes('/publishing/'))) {
+        const result = await publishingRoute(request, path, publishing, () => identity.resolveSession(token), body, identifier);
+        if (result) return reply(response, result.status, result.data);
+      }
       const organizationPath = /^\/api\/organizations(?:\/([^/]+)(?:\/(members|invites|audit|events)(?:\/([^/]+))?)?)?$/.exec(path);
       const eventPath = /^\/api\/events\/([^/]+)\/(gate-access|staff)(?:\/([^/]+))?$/.exec(path);
       if (!organizationPath && !eventPath && path !== '/api/organization-invites/accept') return reply(response, 404, { error: 'not_found' });
