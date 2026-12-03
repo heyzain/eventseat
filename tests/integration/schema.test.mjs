@@ -95,5 +95,8 @@ test('fresh migration, replay, tenant constraints and least-privilege roles', { 
   const staffSql = 'INSERT INTO event_staff_assignments (event_id, user_id) VALUES ($1,$2)';
   await api.query(staffSql, [event, user]);
   await assert.rejects(api.query(staffSql, [event, user]), hasCode('23505'));
-  await assert.rejects(owner.query('DELETE FROM venues WHERE id = $1', [venueA]), hasCode('23503'));
+  await assert.rejects(
+    owner.query('DELETE FROM venues WHERE id = $1', [venueB]),
+    hasCode('23001', 'seat_map_versions_venue_id_fkey'),
+  );
 });
