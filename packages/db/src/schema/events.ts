@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, foreignKey, index, pgEnum, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { check, foreignKey, index, jsonb, boolean, pgEnum, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 import { accessStatus, organizations, users } from './identity.ts';
 import { seatMapVersions, venues } from './venue.ts';
 
@@ -17,12 +17,15 @@ export const events = pgTable('events', {
   description: text().notNull(),
   timezone: text().notNull(),
   currency: text().notNull(),
+  draftPricing: jsonb('draft_pricing'),
+  featured: boolean().notNull().default(false),
   saleStartsAt: timestamp('sale_starts_at', { withTimezone: true }).notNull(),
   saleEndsAt: timestamp('sale_ends_at', { withTimezone: true }).notNull(),
   eventStartsAt: timestamp('event_starts_at', { withTimezone: true }).notNull(),
   eventEndsAt: timestamp('event_ends_at', { withTimezone: true }).notNull(),
   status: eventStatus().notNull().default('DRAFT'),
 }, (table) => [
+  unique('events_id_map_key').on(table.id, table.seatMapVersionId),
   unique('events_organization_id_unique').on(table.organizationId, table.id),
   foreignKey({
     name: 'events_venue_organization_fk',
@@ -34,6 +37,8 @@ export const events = pgTable('events', {
     columns: [table.venueId, table.seatMapVersionId],
     foreignColumns: [seatMapVersions.venueId, seatMapVersions.id],
   }).onDelete('restrict'),
+  index('events_discovery_idx').on(table.eventStartsAt, table.id).where(sql`${table.status} <> 'DRAFT'`),
+  check('events_draft_pricing_check', sql`${table.draftPricing} is null or jsonb_typeof(${table.draftPricing}) = 'object'`),
   index('events_venue_idx').on(table.venueId, table.seatMapVersionId),
   check('events_currency_format', sql`${table.currency} ~ '^[A-Z]{3}$'`),
   check('events_schedule_valid', sql`${table.saleStartsAt} < ${table.saleEndsAt} and ${table.eventStartsAt} < ${table.eventEndsAt}`),

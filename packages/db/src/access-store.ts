@@ -9,7 +9,7 @@ type Query = Pool | PoolClient;
 type Role = Membership['role'];
 type Permission = 'read' | 'manage' | 'team';
 
-async function scoped(db: Query, actor: Principal, id: string, permission: Permission) {
+export async function scoped(db: Query, actor: Principal, id: string, permission: Permission) {
   const membership = await db.query<Membership>(
     `SELECT m.member_role AS role, o.verified_status AS "organizationStatus"
        FROM organization_members m JOIN organizations o ON o.id=m.organization_id
@@ -18,13 +18,13 @@ async function scoped(db: Query, actor: Principal, id: string, permission: Permi
   requireOrganizationPermission(actor, membership.rows[0] ?? null, permission);
 }
 
-async function lockOrg(client: PoolClient, actor: Principal, id: string, permission: Permission) {
+export async function lockOrg(client: PoolClient, actor: Principal, id: string, permission: Permission) {
   await scoped(client, actor, id, permission);
   await client.query('SELECT id FROM organizations WHERE id=$1 FOR UPDATE', [id]);
   await scoped(client, actor, id, permission);
 }
 
-async function audit(client: PoolClient, actor: Principal, organization: string, action: string, target: string, details: object = {}) {
+export async function audit(client: PoolClient, actor: Principal, organization: string, action: string, target: string, details: object = {}) {
   await client.query('INSERT INTO audit_log (actor_id,organization_id,action,target_id,details) VALUES ($1,$2,$3,$4,$5)',
     [actor.id, organization, action, target, details]);
 }

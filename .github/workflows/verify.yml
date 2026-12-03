@@ -31,6 +31,8 @@ jobs:
           npm run start:api > api.log 2>&1 &
           npm run start:worker > worker.log 2>&1 &
           npm run smoke
+      - name: Verify discovery in Chrome
+        run: BROWSER_EXECUTABLE="$(command -v google-chrome)" npm run test:e2e
       - if: failure()
         run: |
           docker compose logs

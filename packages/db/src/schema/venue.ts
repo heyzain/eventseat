@@ -10,8 +10,10 @@ export const venues = pgTable('venues', {
   name: text().notNull(),
   city: text().notNull(),
   timezone: text().notNull(),
+  draftLayout: jsonb('draft_layout'),
   status: venueStatus().notNull().default('ACTIVE'),
 }, (table) => [
+  check('venues_draft_layout_check', sql`${table.draftLayout} is null or jsonb_typeof(${table.draftLayout}) = 'object'`),
   unique('venues_organization_id_unique').on(table.organizationId, table.id),
 ]);
 
