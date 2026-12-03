@@ -11,6 +11,7 @@ export function createDependencies(databaseUrl: string, redisUrl: string) {
   pool.on('error', () => { process.stderr.write('Idle database connection failed.\n'); });
 
   return {
+    pool,
     async database() {
       await pool.query('select 1');
     },

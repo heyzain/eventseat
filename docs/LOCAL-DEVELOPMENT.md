@@ -46,3 +46,9 @@ Run `npm run smoke` from a fourth terminal. Use `npm run dev:web`, `npm run dev:
 The baseline uses reviewed custom SQL in a Drizzle journal. Generate the next custom migration with npm run db:generate:custom -- --name=<name>, review the SQL and keep the TypeScript schema in sync. Extend the real database tests when adding a constraint. Apply migrations through `npm run db:migrate` with the migration role. The runner serializes migration execution using a PostgreSQL session lock. The included bootstrap, test and CI workflows target disposable databases.
 
 Stop the processes with Ctrl+C and use `docker compose down` to stop local dependencies.
+
+## Step 2 account setup
+
+Copy the account settings from `.env.example` into your local settings if you already had an `.env`. Open the web app at `http://127.0.0.1:3000` so it matches `WEB_ORIGIN`. For a different origin, update the config explicitly. Next.js forwards browser API requests to `EVENTSEAT_API_ORIGIN` (default `http://127.0.0.1:3001`). PostgreSQL and Redis must be running and migrations applied before testing account flows.
+
+For local capture only, the worker places verification and reset messages in `artifacts/mail`. Open the link from the matching JSON message. The files contain live local links and are Git-ignored. The example mail signing key is for loopback development. Production requires an HTTPS origin, a private key, an actual email delivery adapter, and trusted ingress per-client throttling. The API currently uses the socket peer as the address key. Behind the Next proxy, the address budget is shared.

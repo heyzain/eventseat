@@ -31,7 +31,7 @@ As of 2026-11-20 in Asia/Karachi. Step 0 documentation drafted and pending owner
 
 ## Step 1 — Scaffold and database foundation
 
-Status: Windows install and build verified by the owner. PostgreSQL integration and service smoke remain pending. Step 1 changes are in the index and worktree. No Step 1 commit yet.
+Status: Step 1 verified on step-1-foundation at 06e0d35. Step 2 starts from this verified foundation.
 
 - 1A adds the Next.js 16 App Router, dedicated Node TypeScript API and worker, npm workspaces, a strict compiler configuration, lint and CI, and loopback PostgreSQL/Redis services. The worker exposes readiness and has no job handlers in this slice. [Local setup and verification](LOCAL-DEVELOPMENT.md).
 - 1B adds the Drizzle identity, organization, venue/seat-map and event/staff tables and the first forward migration. The migration role owns DDL. The API role has table-specific read/write grants. The worker has schema usage until its first job. The integration test exercises a fresh schema, replay, tenant-scoped FK rejection, restrictive deletes and role boundaries. Feature schemas and state transitions remain in their planned slices.
@@ -67,3 +67,21 @@ The December 3 results below supersede the earlier install and compiler blockers
 - Follow-up in the shared workspace: named the PostCSS config export and re-ran lint cleanly. Typecheck passed and unit tests passed 2/2. The restricted session recompiled the Next.js app but failed to spawn its build worker with EPERM. The successful full build evidence is from owner CMD before the equivalent config-export cleanup.
 - Owner online npm audit --omit=dev found zero vulnerabilities. Full npm audit reported four moderate entries in the GHSA-67mh-4wv8-2f99 dependency chain. npm explain confirmed drizzle-kit 0.31.11 → @esbuild-kit/esm-loader → @esbuild-kit/core-utils → esbuild 0.18.20. The advisory concerns the esbuild development server. EventSeat uses this tooling for migration generation and does not start that server. The forced audit fix would downgrade drizzle-kit to 0.18.1. No forced dependency change was applied.
 - PostgreSQL and Redis were unavailable at their local default ports. Migration replay, database role checks and three-service smoke remain pending on GitHub Actions Verify or a runner with disposable PostgreSQL and Redis. No push or deployment was performed.
+
+### 2026-12-03 - Step 1 verified
+
+- GitHub Actions Verify #2 passed in 1m 11s on step-1-foundation at commit 06e0d35, as shown in the owner's Actions screenshot. The workflow covers install, lint, typecheck, build, PostgreSQL migration and integration tests, and web/API/worker smoke against PostgreSQL and Redis. [GitHub Actions](https://github.com/heyzain/eventseat/actions)
+- Verify #1 at 129ba82 reached the database integration assertions and failed on the expected delete error. PostgreSQL blocked the delete. Commit 06e0d35 corrected the assertion to check SQLSTATE 23001 and the seat-map foreign key on a venue referenced only by its seat map.
+- Next checkpoint: Step 2A, sessions and accounts, followed by Step 2B, organization and role guards.
+
+## Step 2 — Identity and scoped permissions
+
+Status: implemented in the working tree. The owner reported a successful Windows build. The PostgreSQL/Redis integration gate is pending. Baseline is Step 1 CI commit `06e0d35`.
+
+- 2A adds email/password signup and sign-in, verification and resend, password reset, session rotation/revocation, logout, account profile, and a local verification/reset mail capture worker. PostgreSQL stores hashed token identifiers. Redis limits account requests and auth writes validate the configured browser origin.
+- 2B adds server-side organization membership and event staff guards, invitations, serialized owner changes and an append-only audit log. Organization scope follows the session and database membership. Gate access follows an active assignment for the requested event. The actual admission/check-in route remains in Step 6.
+- First `npm run test:unit` run failed loading the missing auth/access modules. The final unit run passed 9/9. `npm run lint`, `npm run typecheck` and `git diff --check` passed. `npm run build` compiled the web bundle and then hit the restricted Windows process runner's Next.js worker spawn EPERM.
+- `npm run test:integration` stopped at missing TEST_DATABASE_URL. `node --env-file=.env.example scripts/run-tests.mjs integration` reached the disposable PostgreSQL connection attempt and received ECONNREFUSED at 127.0.0.1:5432. The migration replay, account lifecycle, access/audit and Redis integration assertions are authored and still require a live runner.
+- Independent review assessed scope, transaction ordering and safe defaults. It found missing verification resend, stale invitation reactivation and shared proxy address throttling. Resend and invitation fixes have regression assertions. Production needs a trusted ingress per-client rate limit and a delivery provider. The current application limits use the socket peer and account key, and do not trust caller-supplied forwarding headers.
+- The differential review and sharp-edges references were available and applied to the auth/authz change. Insecure-defaults was not available in the selected environment or repository skill inventory.
+- No dependency or lockfile change. No Step 2 commit under the verification gate. The owner reported that the full build passed in Windows CMD. Next verification is the disposable PostgreSQL/Redis suite, followed by the auth and RBAC checkpoints and updated AC-01 evidence.

@@ -9,11 +9,13 @@ export const accessStatus = pgEnum('access_status', ['ACTIVE', 'REVOKED']);
 export const users = pgTable('users', {
   id: uuid().primaryKey().defaultRandom(),
   email: text().notNull().unique('users_email_unique'),
+  displayName: text('display_name'),
   passwordHash: text('password_hash').notNull(),
   emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
   status: userStatus().notNull().default('ACTIVE'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
+  check('users_display_name_check', sql`char_length(${table.displayName}) between 1 and 80`),
   check('users_email_normalized', sql`length(${table.email}) > 0 and ${table.email} = lower(btrim(${table.email}))`),
 ]);
 
