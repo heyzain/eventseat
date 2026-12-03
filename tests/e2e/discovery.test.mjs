@@ -106,9 +106,24 @@ test('discovery keyboard access, responsive layout, and newest filter wins', { t
   }
   await send('Page.navigate', { url: base });
   await until(() => evaluate("document.querySelector('h3')?.textContent === 'Opening concert'"), 'Server-rendered event is missing');
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+  // A warm Chrome tab can retain its sequential focus starting point across navigation.
+  // Focus the body explicitly so TAB exercises the first page control in every run.
+  await send('Page.bringToFront');
+  assert.equal(await evaluate(`(() => {
+    document.body.tabIndex = -1;
+    document.body.focus();
+    return document.activeElement === document.body;
+  })()`), true);
+
+  async function pressKey(key, windowsVirtualKeyCode) {
+    for (const type of ['rawKeyDown', 'keyUp']) {
+      await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode });
+    }
+  }
+  await pressKey('Tab', 9);
   assert.equal(await evaluate('document.activeElement.textContent'), 'Skip to events');
+  await pressKey('Enter', 13);
+  await until(() => evaluate("document.activeElement.id === 'events'"), 'Skip link did not focus the event results');
   assert.equal(await evaluate("Array.from(document.querySelectorAll('.discovery-search input:not([type=hidden])')).every((input) => input.labels.length > 0)"), true);
   for (const width of [390, 1440]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });

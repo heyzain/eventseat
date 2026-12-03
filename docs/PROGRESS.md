@@ -90,7 +90,7 @@ Status: Step 2 verified on step-2-identity at `b1d6973`. Baseline is Step 1 CI c
 
 ## Step 3 — Organizer publishing and discovery
 
-Status: Step 3 verified on `step-3-publishing` at `d07471b`. Merge into main is the next checkpoint.
+Status: Step 3 verified on `step-3-publishing` at `d07471b`. The PR run later failed the Chrome skip-link check. Merge awaits the corrected PR run.
 
 - Venue drafts support stands, reserved seat rows and coordinates, accessible seat labels and general admission. Published layouts are sealed snapshots. Event publication validates organization approval, layout ownership, pricing coverage, integer minor-unit prices and sale dates, then allocates event-specific reserved/GA inventory in one transaction. Expected-draft comparisons stop stale publishing.
 - Organizer workspace supports venue and layout setup, event drafts, tier prices, publish and sale actions, and event staff assignment. Design follows the documented tokens and organizer layout. No approved organizer #5 image was available. The current editor assigns a single tier to each section. GA tables allow later expansion to multiple tier buckets. Promo quotas and post-sale cancellation recovery remain in their planned phases.
@@ -99,3 +99,4 @@ Status: Step 3 verified on `step-3-publishing` at `d07471b`. Merge into main is 
 - Independent review found a stale-draft publish risk and a gap in snapshot child immutability. The expected-draft and seal changes address both. The owner committed and pushed the combined Step 3 verification checkpoint.
 - Owner Windows CMD: npm run build passed. Retried npm run test:e2e against the built app. The app started, then the smoke test timed out waiting for Chromium debugging. No browser assertions ran in this session.
 - GitHub Actions Verify #8 passed in 1m 30s at d07471b, as shown in the owner screenshot. CI covers PostgreSQL migration and publishing integration, Chrome discovery and organizer UI smoke, and the Windows build. Step 3 coverage contributes to AC-01 and AC-12. [GitHub Actions](https://github.com/heyzain/eventseat/actions)
+- The PR Chrome run observed focus on the header link after Tab. The test now explicitly resets the focus start and checks that activating the skip link focuses the event results. Lint and 15 unit tests passed. The restricted Windows session could not start Chromium debugging. The updated browser check awaits CI.
