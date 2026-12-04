@@ -1,7 +1,8 @@
 import { sql } from 'drizzle-orm';
-import { check, foreignKey, integer, index, pgTable, primaryKey, text, unique, uuid, boolean } from 'drizzle-orm/pg-core';
+import { check, foreignKey, integer, index, pgTable, primaryKey, text, timestamp, unique, uuid, boolean } from 'drizzle-orm/pg-core';
 import { events } from './events.ts';
 import { seatMapVersions } from './venue.ts';
+import { reservations } from './reservations.ts';
 
 export const venueSections = pgTable('venue_sections', {
   id: uuid().primaryKey().defaultRandom(),
@@ -39,11 +40,16 @@ export const ticketTiers = pgTable('ticket_tiers', {
   priceMinor: integer('price_minor').notNull(),
   colorHex: text('color_hex').notNull(),
   salesLimit: integer('sales_limit'),
+  reservedQuantity: integer('reserved_quantity').notNull().default(0),
+  soldQuantity: integer('sold_quantity').notNull().default(0),
 }, (t) => [
   unique().on(t.id, t.eventId), unique().on(t.eventId, t.name),
   check('ticket_tiers_price_minor_check', sql`${t.priceMinor} >= 0`),
   check('ticket_tiers_color_hex_check', sql`${t.colorHex} ~ '^#[0-9A-Fa-f]{6}$'`),
   check('ticket_tiers_sales_limit_check', sql`${t.salesLimit} > 0`),
+  check('ticket_tiers_reserved_quantity_check', sql`${t.reservedQuantity} >= 0`),
+  check('ticket_tiers_sold_quantity_check', sql`${t.soldQuantity} >= 0`),
+  check('ticket_tiers_claims_check', sql`${t.salesLimit} is null or ${t.reservedQuantity}::bigint + ${t.soldQuantity} <= ${t.salesLimit}`),
 ]);
 
 export const eventSeats = pgTable('event_seats', {
@@ -54,14 +60,20 @@ export const eventSeats = pgTable('event_seats', {
   tierId: uuid('tier_id').notNull(),
   status: text().notNull().default('AVAILABLE'),
   version: integer().notNull().default(0),
+  activeReservationId: uuid('active_reservation_id'),
+  heldUntil: timestamp('held_until', { withTimezone: true }),
 }, (t) => [
   index('event_seats_event_tier_idx').on(t.eventId, t.tierId),
   unique().on(t.eventId, t.venueSeatId),
+  unique('event_seats_id_event_key').on(t.id, t.eventId),
+  foreignKey({ columns: [t.activeReservationId, t.eventId], foreignColumns: [reservations.id, reservations.eventId] }),
   foreignKey({ columns: [t.eventId, t.versionId], foreignColumns: [events.id, events.seatMapVersionId] }).onDelete('restrict'),
   foreignKey({ columns: [t.venueSeatId, t.versionId], foreignColumns: [venueSeats.id, venueSeats.versionId] }).onDelete('restrict'),
   foreignKey({ columns: [t.tierId, t.eventId], foreignColumns: [ticketTiers.id, ticketTiers.eventId] }).onDelete('restrict'),
   check('event_seats_status_check', sql`${t.status} in ('AVAILABLE','HELD','SOLD','BLOCKED')`),
   check('event_seats_version_check', sql`${t.version} >= 0`),
+  check('event_seats_hold_shape', sql`(${t.status}='HELD' and ${t.activeReservationId} is not null and ${t.heldUntil} is not null)
+    or (${t.status}<>'HELD' and ${t.activeReservationId} is null and ${t.heldUntil} is null)`),
 ]);
 
 export const eventInventory = pgTable('event_inventory', {

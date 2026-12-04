@@ -6,6 +6,9 @@ import type { accessStore } from '../../../../packages/db/src/access-store.ts';
 import { publishingRoute } from './publishing.ts';
 import type { Publishing } from './publishing.ts';
 import { assertOrigin, readSessionCookie, sessionCookie, sessionSeconds } from './auth-http.ts';
+import type { reservationStore } from '../../../../packages/db/src/reservation-store.ts';
+import { reservationKey } from '../../../../packages/core/src/inventory/selection.ts';
+import type { inventoryStream } from './inventory-stream.ts';
 
 type Identity = ReturnType<typeof identityService>;
 type Access = ReturnType<typeof accessStore>;
@@ -58,7 +61,8 @@ function identifier(value: unknown) {
   return value.toLowerCase();
 }
 
-export function apiRoutes(identity: Identity, access: Access, limit: Limit, origin: string, publishing?: Publishing) {
+export function apiRoutes(identity: Identity, access: Access, limit: Limit, origin: string, publishing?: Publishing,
+  reservations?: ReturnType<typeof reservationStore>, inventory?: ReturnType<typeof inventoryStream>) {
   const secure = origin.startsWith('https:');
   return async (request: IncomingMessage, response: ServerResponse) => {
     const path = request.url?.split('?')[0] ?? '';
@@ -120,6 +124,31 @@ export function apiRoutes(identity: Identity, access: Access, limit: Limit, orig
         const result = await publishingRoute(request, path, publishing, () => identity.resolveSession(token), body, identifier);
         if (result) return reply(response, result.status, result.data);
       }
+      const hold = /^\/api\/events\/([^/]+)\/reservations(?:\/([^/]+)(\/release)?)?$/.exec(path);
+      const map = /^\/api\/events\/([^/]+)\/inventory(\/stream)?$/.exec(path);
+      if (method === 'GET' && map && inventory) {
+        const event = identifier(map[1]);
+        if (map[2]) return await inventory.open(event, request, response);
+        return reply(response, 200, await inventory.snapshot(event));
+      }
+      if (hold && reservations) {
+        const actor = requirePrincipal(await identity.resolveSession(token));
+        const event = identifier(hold[1]);
+        if (!actor.verified) throw new AccessError(403, 'verified_account_required');
+        if (method === 'POST' && !hold[2]) {
+          const key = reservationKey(request.headers['idempotency-key']);
+          const input = await body(request);
+          await limit('reserve-inventory', request.socket.remoteAddress ?? 'unknown', actor.id);
+          return reply(response, 201, await reservations.reserve(event, actor.id, key, input));
+        }
+        if (method === 'GET' && hold[2] && !hold[3]) {
+          return reply(response, 200, await reservations.get(event, identifier(hold[2]), actor.id));
+        }
+        if (method === 'POST' && hold[3]) {
+          await reservations.releaseReservation(event, identifier(hold[2]), actor.id);
+          return reply(response, 200, { ok: true });
+        }
+      }
       const organizationPath = /^\/api\/organizations(?:\/([^/]+)(?:\/(members|invites|audit|events)(?:\/([^/]+))?)?)?$/.exec(path);
       const eventPath = /^\/api\/events\/([^/]+)\/(gate-access|staff)(?:\/([^/]+))?$/.exec(path);
       if (!organizationPath && !eventPath && path !== '/api/organization-invites/accept') return reply(response, 404, { error: 'not_found' });
@@ -170,8 +199,9 @@ export function apiRoutes(identity: Identity, access: Access, limit: Limit, orig
       }
       return reply(response, 404, { error: 'not_found' });
     } catch (error) {
+      if (response.headersSent) { response.end(); return; }
       if (error instanceof AccessError) {
-        if (error.status === 429) response.setHeader('Retry-After', '900');
+        if (error.status === 429) response.setHeader('Retry-After', error.code === 'reservation_rate_limited' ? '60' : '900');
         return reply(response, error.status, { error: error.code });
       }
       process.stderr.write('EventSeat API request failed.\n');

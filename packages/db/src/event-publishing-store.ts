@@ -5,6 +5,7 @@ import { buildInventory, parseEvent, parseLayout, saleStatus } from '../../core/
 import type { EventDraft } from '../../contracts/src/publishing.ts';
 import { audit, lockOrg, scoped } from './access-store.ts';
 import { transaction } from './transaction.ts';
+import { recordInventoryRevision } from './inventory-write.ts';
 
 async function snapshot(client: PoolClient, org: string, draft: EventDraft) {
   const row = (await client.query(`SELECT m.layout_json, v.timezone FROM seat_map_versions m JOIN venues v ON v.id=m.venue_id
@@ -120,6 +121,7 @@ export function eventPublishingStore(pool: Pool) {
         if (!next) throw new AccessError(409, 'invalid_event_transition');
         await client.query('UPDATE events SET status=$3 WHERE id=$1 AND organization_id=$2', [event, org, next]);
         await audit(client, actor, org, 'event.status_changed', event, { from: row.status, to: next });
+        await recordInventoryRevision(client, event);
         return { id: event, status: next };
       });
     },
