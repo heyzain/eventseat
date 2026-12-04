@@ -20,7 +20,7 @@ function databaseUrl(name, user) {
   return url;
 }
 
-async function fixture(t, accountCap) {
+async function fixture(t, accountCap, gaCapacity = 6) {
   const migrator = databaseUrl('TEST_DATABASE_URL', 'eventseat_migrator');
   const api = databaseUrl('TEST_API_DATABASE_URL', 'eventseat_api');
   const worker = databaseUrl('TEST_WORKER_DATABASE_URL', 'eventseat_worker');
@@ -54,7 +54,7 @@ async function fixture(t, accountCap) {
     { name: 'Orchestra', type: 'RESERVED', seats: Array.from({ length: 8 }, (_, index) => ({
       row: 'A', number: String(index + 1), x: index * 24, y: 0, accessible: false,
     })) },
-    { name: 'Floor', type: 'GENERAL_ADMISSION', capacity: 6 },
+    { name: 'Floor', type: 'GENERAL_ADMISSION', capacity: gaCapacity },
   ] };
   await venues.saveDraftLayout(organizer, org, venue.id, layout);
   const version = await venues.publishLayoutVersion(organizer, org, venue.id, layout);
@@ -77,7 +77,221 @@ async function fixture(t, accountCap) {
   const store = reservationStore(pool, accountCap);
   const ga = (quantity) => ({ sectionId, tierId, quantity });
   const reserve = (buyer, seatIds, generalAdmission = [], key = randomUUID()) => store.reserve(event, buyer.id, key, { seatIds, generalAdmission });
-  return { owner, store, worker: reservationStore(workerPool), workerPool, reader: inventoryReadStore(pool), event, seats, ga, buyers, publish, reserve };
+  return { owner, pool, store, worker: reservationStore(workerPool), workerPool, reader: inventoryReadStore(pool),
+    event, seats, ga, buyers, publish, reserve, organizer, org, publishing };
+}
+
+test('promo configuration is scoped and audited, and an ended promo cannot start checkout', { timeout: 60000 }, async (t) => {
+  const f = await fixture(t);
+  const [buyer] = await f.buyers(1);
+  const raw = { code: 'early', discountBps: 1000, usageLimit: 100, perBuyerLimit: 1, active: true };
+  await assert.rejects(f.publishing.savePromo(buyer, f.org, f.event, raw), { code: 'not_found' });
+  const promo = await f.publishing.savePromo(f.organizer, f.org, f.event, raw);
+  assert.equal(promo.code, 'EARLY');
+  const hold = await f.reserve(buyer, [f.seats[0]]);
+  const { checkoutStore } = await import('../../packages/db/src/checkout-store.ts');
+  const checkout = checkoutStore(f.pool);
+  const quote = await checkout.preview(f.event, hold.id, buyer.id, 'EARLY');
+  await f.publishing.savePromo(f.organizer, f.org, f.event, { ...raw, endsAt: new Date(Date.now() - 60_000).toISOString() });
+  await assert.rejects(checkout.create(f.event, hold.id, buyer.id, randomUUID(), { promoCode: 'EARLY', quoteKey: quote.quoteKey }),
+    { code: 'promo_expired' });
+  assert.equal((await f.owner.query("SELECT id FROM audit_log WHERE action='event.promo_saved'")).rowCount, 2);
+});
+
+test('checkout snapshots server pricing and a retry creates exactly one order and promo claim', { timeout: 60000 }, async (t) => {
+  const f = await fixture(t);
+  const [buyer, outsider] = await f.buyers(2);
+  const hold = await f.reserve(buyer, [f.seats[0]], [f.ga(2)]);
+  const { checkoutStore } = await import('../../packages/db/src/checkout-store.ts');
+  const store = checkoutStore(f.pool);
+  await f.owner.query(`INSERT INTO promo_codes(event_id,code,discount_bps,usage_limit,per_buyer_limit)
+    VALUES ($1,'EARLY',1250,2,1)`, [f.event]);
+  await assert.rejects(store.preview(f.event, hold.id, outsider.id, null), { code: 'not_found' });
+  const quote = await store.preview(f.event, hold.id, buyer.id, ' early ');
+  assert.deepEqual(quote.price, { currency: 'PKR', subtotalMinor: 26000, discountMinor: 3250, feesMinor: 0, taxMinor: 0, totalMinor: 22750 });
+  assert.equal((await f.owner.query('SELECT reserved_count FROM promo_codes')).rows[0].reserved_count, 0);
+  const key = randomUUID();
+  await assert.rejects(store.create(f.event, hold.id, buyer.id, key, { promoCode: 'EARLY', quoteKey: '0'.repeat(64) }), { code: 'quote_changed' });
+  assert.equal((await f.store.get(f.event, hold.id, buyer.id)).status, 'ACTIVE');
+  const input = { promoCode: 'EARLY', quoteKey: quote.quoteKey };
+  const orders = await Promise.all(Array.from({ length: 8 }, () => store.create(f.event, hold.id, buyer.id, key, input)));
+  assert.equal(new Set(orders.map(({ id }) => id)).size, 1);
+  assert.deepEqual(orders[0].price, quote.price);
+  assert.equal(Date.parse(orders[0].deadlineAt) - Date.parse(hold.expiresAt), 120000);
+  await assert.rejects(store.create(f.event, hold.id, buyer.id, key, { ...input, promoCode: null }), { code: 'idempotency_conflict' });
+  await assert.rejects(store.create(f.event, hold.id, buyer.id, randomUUID(), input), { code: 'checkout_exists' });
+  assert.equal((await f.owner.query('SELECT reserved_count FROM promo_codes')).rows[0].reserved_count, 1);
+  assert.equal((await f.owner.query('SELECT count(*)::int AS count FROM order_items')).rows[0].count, 2);
+  await assert.rejects(f.pool.query('UPDATE orders SET total_minor=1'), { code: '42501' });
+  const outsideHold = await f.reserve(outsider, [f.seats[1]]);
+  await assert.rejects(f.pool.query(`INSERT INTO order_items(order_id,reservation_id,reservation_item_id,quantity,unit_price_minor)
+    SELECT $1,$2,id,quantity,price_minor FROM reservation_items WHERE reservation_id=$3`, [orders[0].id, hold.id, outsideHold.id]),
+  { code: '23503' });
+});
+
+test('500 checkout contenders claim at most 100 promo uses and expired claims are reclaimed', { timeout: 120000 }, async (t) => {
+  const f = await fixture(t, 2, 501);
+  const buyers = await f.buyers(501);
+  const { checkoutStore } = await import('../../packages/db/src/checkout-store.ts');
+  const store = checkoutStore(f.pool);
+  await f.owner.query(`INSERT INTO promo_codes(event_id,code,discount_bps,usage_limit,per_buyer_limit)
+    VALUES ($1,'LIMITED',1000,100,1)`, [f.event]);
+  const holds = await Promise.all(buyers.map((buyer) => f.reserve(buyer, [], [f.ga(1)])));
+  const quotes = await Promise.all(holds.map((hold, index) => store.preview(f.event, hold.id, buyers[index].id, 'LIMITED')));
+  const { wins, losses } = split(await Promise.allSettled(holds.slice(0, 500).map((hold, index) => store.create(
+    f.event, hold.id, buyers[index].id, randomUUID(), { promoCode: 'LIMITED', quoteKey: quotes[index].quoteKey },
+  ))));
+  assert.equal(wins.length, 100);
+  assert.equal(losses.length, 400);
+  assert.ok(losses.every(({ code }) => code === 'promo_unavailable'));
+  const [winner] = (await f.owner.query('SELECT reservation_id FROM orders WHERE id=$1', [wins[0].id])).rows;
+  await ageHold(f.owner, winner.reservation_id, '-13 minutes');
+  const checkout = await store.create(f.event, holds[500].id, buyers[500].id, randomUUID(), { promoCode: 'LIMITED', quoteKey: quotes[500].quoteKey });
+  assert.equal(checkout.status, 'PENDING');
+  assert.equal((await f.owner.query('SELECT reserved_count FROM promo_codes')).rows[0].reserved_count, 100);
+  assert.equal((await f.owner.query("SELECT count(*)::int AS count FROM promo_redemptions WHERE status='RELEASED'")).rows[0].count, 1);
+});
+
+test('verified payment replay issues one ticket per unit and routes extra captures to refund recovery', { timeout: 60000 }, async (t) => {
+  const f = await fixture(t);
+  const [buyer] = await f.buyers(1);
+  const hold = await f.reserve(buyer, [f.seats[0]], [f.ga(2)]);
+  const { checkoutStore } = await import('../../packages/db/src/checkout-store.ts');
+  const { paymentStore } = await import('../../packages/db/src/payment-store.ts');
+  const checkout = checkoutStore(f.pool);
+  const payment = paymentStore(f.workerPool, 'fixture-key');
+  await f.owner.query(`INSERT INTO promo_codes(event_id,code,discount_bps,usage_limit,per_buyer_limit)
+    VALUES ($1,'EARLY',1000,1,1)`, [f.event]);
+  const order = await createOrder(checkout, f.event, hold.id, buyer.id, 'EARLY');
+  const observed = { orderId: order.id, sessionId: 'cs_test_A', paymentId: 'pi_A', status: 'paid', amount: order.price.totalMinor, currency: 'PKR', url: null };
+  const url = 'https://checkout.stripe.com/c/pay/test';
+  assert.deepEqual(await Promise.all([payment.attach(order.id, observed.sessionId, url), payment.attach(order.id, observed.sessionId, url)]),
+    [true, true], 'Reattaching the same eligible Stripe Session must not tell either worker to expire it');
+  await f.owner.query(`CREATE FUNCTION fail_ticket_issue() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'test failure during ticket issue'; END; $$;
+    CREATE TRIGGER fail_ticket_issue BEFORE INSERT ON tickets FOR EACH ROW EXECUTE FUNCTION fail_ticket_issue()`);
+  await assert.rejects(payment.observe(observed), { code: 'P0001' });
+  assert.equal((await checkout.get(f.event, hold.id, buyer.id)).status, 'PENDING');
+  assert.equal((await f.owner.query('SELECT id FROM orders WHERE status=\'PAID\'')).rowCount, 0);
+  assert.equal((await f.owner.query('SELECT provider_payment_id FROM payment_captures')).rowCount, 0);
+  await f.owner.query('DROP TRIGGER fail_ticket_issue ON tickets');
+  await Promise.all(Array.from({ length: 10 }, () => payment.observe(observed)));
+  const status = await checkout.get(f.event, hold.id, buyer.id);
+  assert.equal(status.status, 'PAID');
+  const tickets = await f.owner.query('SELECT credential_hash FROM tickets WHERE order_id=$1', [order.id]);
+  assert.equal(tickets.rowCount, 3);
+  assert.equal(new Set(tickets.rows.map(({ credential_hash }) => credential_hash)).size, 3);
+  assert.equal((await f.owner.query('SELECT status FROM event_seats WHERE id=$1', [f.seats[0]])).rows[0].status, 'SOLD');
+  assert.deepEqual((await f.owner.query('SELECT reserved_count,redeemed_count FROM promo_codes')).rows[0], { reserved_count: 0, redeemed_count: 1 });
+  await payment.observe({ ...observed, paymentId: 'pi_B', sessionId: 'cs_test_B' });
+  assert.deepEqual((await f.owner.query('SELECT provider_payment_id,status FROM payment_captures ORDER BY provider_payment_id')).rows,
+    [{ provider_payment_id: 'pi_A', status: 'APPLIED' }, { provider_payment_id: 'pi_B', status: 'REFUND_PENDING' }]);
+  const { captureReceiptMail } = await import('../../packages/db/src/account-mail.ts');
+  await assert.rejects(captureReceiptMail(f.workerPool, async () => { throw Error('temporary file failure'); }), /temporary file failure/);
+  const receipts = [];
+  await Promise.all([captureReceiptMail(f.workerPool, async (receipt) => receipts.push(receipt)),
+    captureReceiptMail(f.workerPool, async (receipt) => receipts.push(receipt))]);
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].email, buyer.email);
+  assert.equal(receipts[0].total_minor, String(order.price.totalMinor));
+});
+
+test('a verified capture after inventory reclaim cannot sell the new buyer’s seat', { timeout: 60000 }, async (t) => {
+  const f = await fixture(t);
+  const [first, second] = await f.buyers(2);
+  const hold = await f.reserve(first, [f.seats[0]]);
+  const { checkoutStore } = await import('../../packages/db/src/checkout-store.ts');
+  const { paymentStore } = await import('../../packages/db/src/payment-store.ts');
+  const order = await createOrder(checkoutStore(f.pool), f.event, hold.id, first.id, null);
+  const payment = paymentStore(f.workerPool, 'fixture-key');
+  await payment.attach(order.id, 'cs_test_A', 'https://checkout.stripe.com/c/pay/test');
+  await ageHold(f.owner, hold.id, '-13 minutes');
+  const recovered = await f.reserve(second, [f.seats[0]]);
+  const observed = { orderId: order.id, sessionId: 'cs_test_A', paymentId: 'pi_A', status: 'paid', amount: order.price.totalMinor, currency: 'PKR', url: null };
+  await payment.observe(observed);
+  assert.equal((await f.owner.query('SELECT status FROM payment_captures')).rows[0].status, 'REFUND_PENDING');
+  assert.equal((await f.owner.query('SELECT id FROM tickets')).rowCount, 0);
+  assert.equal((await f.owner.query('SELECT active_reservation_id FROM event_seats WHERE id=$1', [f.seats[0]])).rows[0].active_reservation_id, recovered.id);
+  assert.equal((await checkoutStore(f.pool).get(f.event, hold.id, first.id)).paymentUrl, null);
+});
+
+test('accepting a transfer requires the intended recipient and rotates the ticket credential once', { timeout: 60000 }, async (t) => {
+  const f = await fixture(t);
+  const [buyer, recipient, outsider] = await f.buyers(3);
+  const hold = await f.reserve(buyer, [f.seats[0]]);
+  const { checkoutStore } = await import('../../packages/db/src/checkout-store.ts');
+  const { paymentStore } = await import('../../packages/db/src/payment-store.ts');
+  const { walletStore } = await import('../../packages/db/src/wallet-store.ts');
+  const order = await createOrder(checkoutStore(f.pool), f.event, hold.id, buyer.id, null);
+  const payment = paymentStore(f.workerPool, 'fixture-key');
+  await payment.attach(order.id, 'cs_test_A', null);
+  await payment.observe({ orderId: order.id, sessionId: 'cs_test_A', paymentId: 'pi_A', status: 'paid', amount: order.price.totalMinor,
+    currency: 'PKR', url: null });
+  const wallet = walletStore(f.pool, 'fixture-key');
+  const [ticket] = (await wallet.list(buyer.id)).tickets;
+  const original = await wallet.credential(ticket.id, buyer.id);
+  await assert.rejects(wallet.credential(ticket.id, outsider.id), { code: 'not_found' });
+  const key = randomUUID();
+  const invites = await Promise.all([wallet.startTransfer(ticket.id, buyer.id, recipient.email, key),
+    wallet.startTransfer(ticket.id, buyer.id, recipient.email, key)]);
+  assert.equal(invites[0].id, invites[1].id);
+  await assert.rejects(wallet.acceptTransfer(invites[0].id, outsider.id), { code: 'not_found' });
+  assert.equal((await wallet.list(recipient.id)).incoming.length, 1);
+  await Promise.all([wallet.acceptTransfer(invites[0].id, recipient.id), wallet.acceptTransfer(invites[0].id, recipient.id)]);
+  const rotated = await wallet.credential(ticket.id, recipient.id);
+  assert.notEqual(rotated, original);
+  await assert.rejects(wallet.credential(ticket.id, buyer.id), { code: 'not_found' });
+  assert.equal((await wallet.list(recipient.id)).incoming.length, 0);
+  assert.equal((await wallet.list(buyer.id)).receipts[0].id, order.id);
+});
+
+test('worker recovers a timed-out session create, expires it after the hold, and deduplicates a late webhook', { timeout: 60000 }, async (t) => {
+  const f = await fixture(t);
+  const [buyer] = await f.buyers(1);
+  const hold = await f.reserve(buyer, [f.seats[0]]);
+  const { checkoutStore } = await import('../../packages/db/src/checkout-store.ts');
+  const { enqueueVerifiedEvent } = await import('../../packages/db/src/payment-store.ts');
+  const { paymentJobs } = await import('../../apps/worker/src/payment-jobs.ts');
+  const checkout = checkoutStore(f.pool);
+  const order = await createOrder(checkout, f.event, hold.id, buyer.id, null);
+  const session = { orderId: order.id, sessionId: 'cs_test_A', paymentId: null, status: 'open', amount: order.price.totalMinor,
+    currency: 'PKR', url: 'https://checkout.stripe.com/c/pay/test' };
+  const attempted = [];
+  let expired = false;
+  const refunds = [];
+  const jobs = paymentJobs(f.workerPool, {
+    async create(input) {
+      attempted.push(input.id);
+      if (attempted.length === 1) throw Error('timeout after remote commit');
+      return session;
+    },
+    async retrieve() { return { ...session, status: expired ? 'expired' : 'open', url: expired ? null : session.url }; },
+    async expire() { expired = true; },
+    async refund(id) { refunds.push(id); return 'succeeded'; },
+  }, 'fixture-key');
+  await jobs.orders();
+  await ageHold(f.owner, hold.id, '-13 minutes');
+  await f.owner.query('UPDATE orders SET payment_next_attempt_at=clock_timestamp() WHERE id=$1', [order.id]);
+  await jobs.orders();
+  assert.deepEqual(attempted, [order.id, order.id]);
+  assert.equal(expired, true);
+  assert.equal((await checkout.get(f.event, hold.id, buyer.id)).paymentUrl, null);
+  const captured = { ...session, paymentId: 'pi_A', status: 'paid', url: null };
+  await Promise.all(Array.from({ length: 10 }, () => enqueueVerifiedEvent(f.pool, 'evt_late', captured)));
+  await jobs.events();
+  await jobs.refunds();
+  assert.equal((await f.owner.query('SELECT id FROM tickets')).rowCount, 0);
+  assert.equal((await f.owner.query('SELECT provider_event_id FROM webhook_events WHERE processed_at IS NOT NULL')).rowCount, 1);
+  assert.deepEqual(refunds, ['pi_A']);
+  assert.equal((await f.owner.query('SELECT status FROM payment_captures')).rows[0].status, 'REFUNDED');
+  const { rows: audit } = await f.owner.query(`SELECT actor_id,organization_id,target_id FROM audit_log
+    WHERE action='payment.recovery_refunded'`);
+  assert.deepEqual(audit, [{ actor_id: null, organization_id: f.org, target_id: order.id }]);
+});
+
+async function createOrder(checkout, event, hold, buyer, promoCode) {
+  const { quoteKey } = await checkout.preview(event, hold, buyer, promoCode);
+  return checkout.create(event, hold, buyer, randomUUID(), { promoCode, quoteKey });
 }
 
 function split(outcomes) {

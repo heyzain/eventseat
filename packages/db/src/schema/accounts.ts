@@ -29,12 +29,15 @@ export const accountMail = pgTable('account_mail', {
 export const auditLog = pgTable('audit_log', {
   id: bigint({ mode: 'bigint' }).primaryKey().generatedAlwaysAsIdentity(),
   occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
-  actorId: uuid('actor_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  actorId: uuid('actor_id').references(() => users.id, { onDelete: 'restrict' }),
   organizationId: uuid('organization_id').notNull().references(() => organizations.id, { onDelete: 'restrict' }),
   action: text().notNull(),
   targetId: uuid('target_id').notNull(),
   details: jsonb().notNull().default(sql`'{}'::jsonb`),
-}, (t) => [index('audit_log_organization_idx').on(t.organizationId, t.id)]);
+}, (t) => [
+  index('audit_log_organization_idx').on(t.organizationId, t.id),
+  check('audit_log_recovery_actor_check', sql`(${t.actorId} is null) = (${t.action} in ('payment.recovery_refunded','payment.recovery_failed'))`),
+]);
 
 export const organizationInvites = pgTable('organization_invites', {
   id: uuid().primaryKey(),

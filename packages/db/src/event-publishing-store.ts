@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import type { Principal } from '../../core/src/access/policy.ts';
 import { AccessError } from '../../core/src/identity/credentials.ts';
+import { parsePromo } from '../../core/src/commerce/pricing.ts';
 import { buildInventory, parseEvent, parseLayout, saleStatus } from '../../core/src/publishing/rules.ts';
 import type { EventDraft } from '../../contracts/src/publishing.ts';
 import { audit, lockOrg, scoped } from './access-store.ts';
@@ -31,6 +32,22 @@ function values(org: string, draft: EventDraft, timezone: string) {
 
 export function eventPublishingStore(pool: Pool) {
   return {
+    savePromo(actor: Principal, org: string, event: string, raw: Record<string, unknown>) {
+      const promo = parsePromo(raw);
+      return transaction(pool, async (client) => {
+        const current = await lockEvent(client, actor, org, event);
+        if (['CANCELED', 'COMPLETED'].includes(current.status)) throw new AccessError(409, 'promo_unavailable');
+        const { rows: [entry] } = await client.query<{ id: string; code: string }>(`INSERT INTO promo_codes
+          (event_id,code,discount_bps,usage_limit,per_buyer_limit,active,ends_at) VALUES ($1,$2,$3,$4,$5,$6,$7)
+          ON CONFLICT (event_id,code) DO UPDATE SET discount_bps=excluded.discount_bps,usage_limit=excluded.usage_limit,
+          per_buyer_limit=excluded.per_buyer_limit,active=excluded.active,ends_at=excluded.ends_at
+          WHERE promo_codes.reserved_count::bigint+promo_codes.redeemed_count<=excluded.usage_limit RETURNING id,code`,
+        [event, promo.code, promo.discountBps, promo.usageLimit, promo.perBuyerLimit, promo.active, promo.endsAt]);
+        if (!entry) throw new AccessError(409, 'promo_quota_in_use');
+        await audit(client, actor, org, 'event.promo_saved', event, { promoId: entry.id, ...promo });
+        return entry;
+      });
+    },
     details(actor: Principal, org: string, event: string) {
       return transaction(pool, async (client) => {
         await lockOrg(client, actor, org, 'read');

@@ -31,7 +31,7 @@ export async function publishingRoute(
     return { status: 200, data: event };
   }
 
-  const organizer = /^\/api\/organizations\/([^/]+)\/publishing\/(venues|events)(?:\/([^/]+)(?:\/(layout|versions|publish|status))?)?$/.exec(path);
+  const organizer = /^\/api\/organizations\/([^/]+)\/publishing\/(venues|events)(?:\/([^/]+)(?:\/(layout|versions|publish|status|promo))?)?$/.exec(path);
   if (!organizer) return null;
   const actor = requirePrincipal(await principal());
   const org = identifier(organizer[1]);
@@ -53,6 +53,9 @@ export async function publishingRoute(
     }
     if (resource && !action && method === 'GET') return { status: 200, data: await services.events.details(actor, org, resource) };
     if (resource && action === 'publish' && method === 'POST') return { status: 200, data: await services.events.publish(actor, org, resource, await body(request, 64_000)) };
+    if (resource && action === 'promo' && method === 'POST') {
+      return { status: 200, data: await services.events.savePromo(actor, org, resource, await body(request)) };
+    }
     if (resource && action === 'status' && method === 'PATCH') {
       return { status: 200, data: await services.events.transition(actor, org, resource, (await body(request)).action) };
     }

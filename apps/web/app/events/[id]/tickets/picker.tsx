@@ -180,6 +180,7 @@ function Picker({ event, initial, signedIn }: { event: string; initial: Inventor
       {!hold && !uncertain && unavailable && <p role="status">Review unavailable tickets in your selection.</p>}
       {hold ? <>
         <HoldClock until={hold.localDeadline} ended={expired} />
+        <Link className="event-button" href={`/checkout/${event}/${hold.value.id}`}>Continue to checkout</Link>
         <button className="event-button" disabled={pending} onClick={() => void release()}>Release hold</button>
       </> : signedIn
         ? <button className="event-button" disabled={pending || !unitCount || (!uncertain && (!connected || !inventory.bookable || unavailable))}

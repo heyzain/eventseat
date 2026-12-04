@@ -14,7 +14,7 @@ export const reservations = pgTable('reservations', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   checkoutDeadlineAt: timestamp('checkout_deadline_at', { withTimezone: true }),
 }, (t) => [
-  unique().on(t.id, t.eventId), unique().on(t.buyerId, t.requestKey),
+  unique().on(t.id, t.eventId), unique().on(t.id, t.eventId, t.buyerId), unique().on(t.buyerId, t.requestKey),
   uniqueIndex('reservations_one_open_per_event_idx').on(t.buyerId, t.eventId).where(sql`${t.status} in ('ACTIVE','CHECKOUT_PENDING')`),
   index('reservations_expiry_idx').on(sql`coalesce(${t.checkoutDeadlineAt},${t.expiresAt})`, t.eventId, t.id)
     .where(sql`${t.status} in ('ACTIVE','CHECKOUT_PENDING')`),

@@ -17,6 +17,10 @@ const theme = {
   '--eventseat-elevated': tokens.color.background.surfaceElevated,
   '--eventseat-secondary': tokens.color.text.secondary,
   '--eventseat-border': tokens.color.border.default,
+  '--eventseat-ticket-paper': tokens.color.background.ticketPaper,
+  '--eventseat-ticket-ink': tokens.color.text.onLightSurface,
+  '--eventseat-active-border': tokens.color.border.active,
+  '--eventseat-active-glow': tokens.effects.activeCardGlow,
 } as CSSProperties;
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
