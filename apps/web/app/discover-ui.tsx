@@ -23,6 +23,7 @@ export function EventHeader() {
       <nav aria-label="Main navigation" className="flex flex-wrap items-center gap-x-6 gap-y-2">
         <Link href="/">Discover</Link>
         <Link href="/organizer">For Organizers</Link>
+        <Link href="/my-tickets">My tickets</Link>
         <Link href="/account">Account</Link>
       </nav>
     </header>

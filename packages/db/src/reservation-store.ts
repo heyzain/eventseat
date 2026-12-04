@@ -27,16 +27,16 @@ function expose(root: Root, now: Date): Hold {
     checkoutDeadlineAt: root.checkout_deadline_at?.toISOString() ?? null, serverTime: now.toISOString() };
 }
 
-async function clock(client: PoolClient) {
+export async function clock(client: PoolClient) {
   const { rows } = await client.query<{ now: Date }>("SELECT date_trunc('milliseconds',clock_timestamp()) AS now");
   return rows[0]!.now;
 }
 
-async function lockBuyer(client: PoolClient, buyer: string) {
+export async function lockBuyer(client: PoolClient, buyer: string) {
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('inventory-buyer:' || $1::text,0))", [buyer]);
 }
 
-async function lockEvent(client: PoolClient, id: string) {
+export async function lockEvent(client: PoolClient, id: string) {
   const event = (await client.query<EventRow>(`SELECT organization_id,currency,status,sale_starts_at,sale_ends_at,event_ends_at
     FROM events WHERE id=$1 FOR SHARE`, [id])).rows[0];
   if (!event) throw missing();
@@ -46,12 +46,12 @@ async function lockEvent(client: PoolClient, id: string) {
   return { ...event, approved: org?.verified_status === 'APPROVED' };
 }
 
-function canFinish(event: EventRow & { approved: boolean }, now: Date) {
+export function canFinish(event: EventRow & { approved: boolean }, now: Date) {
   return event.approved && now < event.event_ends_at &&
     ['PUBLISHED', 'ON_SALE', 'SALES_PAUSED', 'SALES_CLOSED'].includes(event.status);
 }
 
-async function roots(client: PoolClient, event: string, ids: string[]) {
+export async function roots(client: PoolClient, event: string, ids: string[]) {
   return (await client.query<Root>(`SELECT id,event_id,buyer_id,request_fingerprint,status,created_at,expires_at,checkout_deadline_at
     FROM reservations WHERE event_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR NO KEY UPDATE`, [event, ids])).rows;
 }
@@ -67,7 +67,7 @@ async function findCandidates(client: PoolClient, event: string, buyer: string, 
     ) ORDER BY r.id LIMIT 65`, [event, buyer, selection.seatIds, selection.generalAdmission.map((item) => item.sectionId), now])).rows;
 }
 
-async function closeInventory(client: PoolClient, root: Root, items: Item[], now: Date, next: 'EXPIRED' | 'RELEASED' | 'CONFIRMED') {
+export async function closeInventory(client: PoolClient, root: Root, items: Item[], now: Date, next: 'EXPIRED' | 'RELEASED' | 'CONFIRMED') {
   const sold = next === 'CONFIRMED';
   await moveCounters(client, root.event_id, items, -1, sold ? 1 : 0);
   const allocations = await client.query(`UPDATE seat_allocations SET status=$2,closed_at=$3,close_reason=$4
@@ -79,7 +79,7 @@ async function closeInventory(client: PoolClient, root: Root, items: Item[], now
   await client.query('UPDATE reservations SET status=$2 WHERE id=$1', [root.id, next]);
 }
 
-async function retryable<T>(pool: Pool, action: (client: PoolClient) => Promise<T>): Promise<T> {
+export async function retryable<T>(pool: Pool, action: (client: PoolClient) => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await transaction(pool, async (client) => {
@@ -93,6 +93,15 @@ async function retryable<T>(pool: Pool, action: (client: PoolClient) => Promise<
       await delay(12 * (attempt + 1) + Math.random() * 18);
     }
   }
+}
+
+export async function extendCheckout(client: PoolClient, root: Root, items: Item[]) {
+  const { rows: [updated] } = await client.query<Root>(`UPDATE reservations SET status='CHECKOUT_PENDING',
+    checkout_deadline_at=expires_at+interval '2 minutes' WHERE id=$1 RETURNING *`, [root.id]);
+  await client.query('UPDATE event_seats SET held_until=$2,version=version+1 WHERE active_reservation_id=$1',
+    [root.id, updated!.checkout_deadline_at]);
+  await recordInventoryRevision(client, root.event_id, items);
+  return updated!;
 }
 
 export function reservationStore(pool: Pool, accountCap = 2) {
@@ -118,12 +127,7 @@ export function reservationStore(pool: Pool, accountCap = 2) {
       if (mode === 'checkout') {
         if (expired || !canFinish(event, now)) throw new AccessError(409, 'hold_unavailable');
         if (root.status === 'CHECKOUT_PENDING') return expose(root, now);
-        const { rows: [updated] } = await client.query<Root>(`UPDATE reservations SET status='CHECKOUT_PENDING',
-          checkout_deadline_at=expires_at+interval '2 minutes' WHERE id=$1 RETURNING *`, [root.id]);
-        await client.query('UPDATE event_seats SET held_until=$2,version=version+1 WHERE active_reservation_id=$1',
-          [root.id, updated!.checkout_deadline_at]);
-        await recordInventoryRevision(client, eventId, items);
-        return expose(updated!, now);
+        return expose(await extendCheckout(client, root, items), now);
       }
       if (mode === 'expire' && !expired) return false;
       if (mode === 'release' && root.status === 'CHECKOUT_PENDING' && !expired) throw new AccessError(409, 'checkout_pending');

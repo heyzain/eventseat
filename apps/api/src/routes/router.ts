@@ -9,6 +9,12 @@ import { assertOrigin, readSessionCookie, sessionCookie, sessionSeconds } from '
 import type { reservationStore } from '../../../../packages/db/src/reservation-store.ts';
 import { reservationKey } from '../../../../packages/core/src/inventory/selection.ts';
 import type { inventoryStream } from './inventory-stream.ts';
+import { checkoutRoute } from './checkout.ts';
+import type { checkoutStore } from '../../../../packages/db/src/checkout-store.ts';
+import type { PaymentObservation } from '../../../../packages/core/src/commerce/stripe.ts';
+import { verifyStripeEvent } from '../../../../packages/core/src/commerce/stripe.ts';
+import type { walletStore } from '../../../../packages/db/src/wallet-store.ts';
+import { ticketsRoute } from './tickets.ts';
 
 type Identity = ReturnType<typeof identityService>;
 type Access = ReturnType<typeof accessStore>;
@@ -19,7 +25,7 @@ function reply(response: ServerResponse, status: number, data: object) {
   response.writeHead(status).end(JSON.stringify(data));
 }
 
-async function body(request: IncomingMessage, max = 4096): Promise<Record<string, unknown>> {
+async function rawBody(request: IncomingMessage, max: number): Promise<Buffer> {
   if (request.headers['content-type']?.split(';')[0] !== 'application/json') throw new AccessError(415, 'invalid_content_type');
   const bytes: Buffer[] = [];
   let length = 0;
@@ -31,8 +37,13 @@ async function body(request: IncomingMessage, max = 4096): Promise<Record<string
     }
     bytes.push(block);
   }
+  return Buffer.concat(bytes);
+}
+
+async function body(request: IncomingMessage, max = 4096): Promise<Record<string, unknown>> {
+  const raw = await rawBody(request, max);
   try {
-    const value: unknown = JSON.parse(Buffer.concat(bytes).toString());
+    const value: unknown = JSON.parse(raw.toString());
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
     return value as Record<string, unknown>;
   } catch {
@@ -62,13 +73,27 @@ function identifier(value: unknown) {
 }
 
 export function apiRoutes(identity: Identity, access: Access, limit: Limit, origin: string, publishing?: Publishing,
-  reservations?: ReturnType<typeof reservationStore>, inventory?: ReturnType<typeof inventoryStream>) {
+  reservations?: ReturnType<typeof reservationStore>, inventory?: ReturnType<typeof inventoryStream>,
+  checkout?: ReturnType<typeof checkoutStore>,
+  stripe?: { secret: string; enqueue(id: string, observation: PaymentObservation): Promise<void> },
+  wallet?: ReturnType<typeof walletStore>) {
   const secure = origin.startsWith('https:');
   return async (request: IncomingMessage, response: ServerResponse) => {
     const path = request.url?.split('?')[0] ?? '';
     const method = request.method;
     const token = readSessionCookie(request.headers.cookie, secure);
+    const buyer = async () => {
+      const actor = requirePrincipal(await identity.resolveSession(token));
+      if (!actor.verified) throw new AccessError(403, 'verified_account_required');
+      return actor.id;
+    };
     try {
+      if (method === 'POST' && path === '/api/webhooks/stripe' && stripe) {
+        const raw = await rawBody(request, 256 * 1024);
+        const event = verifyStripeEvent(raw, request.headers['stripe-signature'], stripe.secret);
+        if (event.observation) await stripe.enqueue(event.id, event.observation);
+        return reply(response, 200, { received: true });
+      }
       if (method === 'POST' || method === 'PATCH') assertOrigin(request.headers.origin, origin);
       if (path.startsWith('/api/auth/')) {
         if (method === 'GET' && path === '/api/auth/session') {
@@ -125,6 +150,14 @@ export function apiRoutes(identity: Identity, access: Access, limit: Limit, orig
         if (result) return reply(response, result.status, result.data);
       }
       const hold = /^\/api\/events\/([^/]+)\/reservations(?:\/([^/]+)(\/release)?)?$/.exec(path);
+      if (checkout && (path.endsWith('/checkout') || path.endsWith('/checkout/quote'))) {
+        const result = await checkoutRoute(request, path, checkout, buyer, body, identifier, Boolean(stripe));
+        if (result) return reply(response, result.status, result.data);
+      }
+      if (wallet && path.startsWith('/api/my-tickets')) {
+        const result = await ticketsRoute(request, path, wallet, buyer, body, identifier);
+        if (result) return reply(response, 200, result);
+      }
       const map = /^\/api\/events\/([^/]+)\/inventory(\/stream)?$/.exec(path);
       if (method === 'GET' && map && inventory) {
         const event = identifier(map[1]);

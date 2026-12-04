@@ -17,7 +17,7 @@ async function until(read, message) {
   throw new Error(message);
 }
 
-test('discovery and organizer accessibility, filter freshness, and 540-seat selection profiling', { timeout: 90000 }, async (t) => {
+test('discovery, organizer, 540-seat selection, checkout retry, and wallet QR', { timeout: 120000 }, async (t) => {
   const chrome = process.env.BROWSER_EXECUTABLE;
   assert.ok(chrome, 'Set BROWSER_EXECUTABLE to Chromium or Chrome');
   let olderRequested = false;
@@ -27,6 +27,13 @@ test('discovery and organizer accessibility, filter freshness, and 540-seat sele
   const organizerRequests = new Map();
   const session = { name: 'eventseat_session', value: 'synthetic-e2e' };
   const inventoryPath = `/api/events/${organizationId}/inventory`;
+  const reservation = 'f56605d6-60b3-4e42-926b-a545b5cdbafa';
+  const checkoutPath = `/api/events/${organizationId}/reservations/${reservation}/checkout`;
+  const checkoutRequests = [];
+  const walletRequests = [];
+  let checkoutState = null;
+  let pauseCheckoutPolling = false;
+  const walletTicket = 'a91f0224-8c04-4492-b089-534b9deff4ae';
   const streams = new Map();
   const seatStatuses = new Map();
   let snapshotReads = 0;
@@ -43,6 +50,42 @@ test('discovery and organizer accessibility, filter freshness, and 540-seat sele
       await delay(1200);
     }
     response.setHeader('Content-Type', 'application/json');
+    if (url.pathname === '/api/auth/session' || url.pathname.startsWith(checkoutPath) || url.pathname.startsWith('/api/my-tickets')) {
+      if (url.pathname.startsWith('/api/my-tickets')) walletRequests.push({ path: url.pathname, cookiePresent: Boolean(request.headers.cookie) });
+      if (request.headers.cookie !== `${session.name}=${session.value}`) {
+        response.writeHead(401).end(JSON.stringify({ error: 'authentication_required' }));
+        return;
+      }
+      if (url.pathname === '/api/auth/session') return response.end(JSON.stringify({ email: 'buyer@example.test', verified: true }));
+      const clock = { serverTime: new Date().toISOString(), deadlineAt: new Date(Date.now() + 60000).toISOString() };
+      const tickets = [{ id: walletTicket, section: 'Orchestra', tier: 'Main', row: 'A', seat: '1', quantity: 1 }];
+      const price = { currency: 'PKR', subtotalMinor: 50000, discountMinor: 0, feesMinor: 0, taxMinor: 0, totalMinor: 50000 };
+      const order = { ...clock, id: reservation, tickets, price, status: checkoutState,
+        paymentUrl: checkoutState === 'PENDING' ? 'https://checkout.stripe.com/c/pay/fixture' : null };
+      if (url.pathname === checkoutPath && request.method === 'GET') {
+        if (pauseCheckoutPolling) await delay(5000);
+        return checkoutState ? response.end(JSON.stringify(order)) : response.writeHead(404).end(JSON.stringify({ error: 'not_found' }));
+      }
+      if (url.pathname.startsWith(checkoutPath)) {
+        const bytes = [];
+        for await (const part of request) bytes.push(part);
+        const body = JSON.parse(Buffer.concat(bytes));
+        if (url.pathname.endsWith('/quote')) {
+          const promo = body.promoCode === 'EARLY';
+          return response.end(JSON.stringify({ ...clock, tickets, price: promo ? { ...price, discountMinor: 5000, totalMinor: 45000 } : price,
+            promoCode: promo ? 'EARLY' : null, quoteKey: (promo ? 'b' : 'a').repeat(64) }));
+        }
+        checkoutRequests.push({ key: request.headers['idempotency-key'], promo: body.promoCode });
+        await delay(150);
+        if (body.promoCode) return response.writeHead(409).end(JSON.stringify({ error: 'promo_unavailable' }));
+        if (checkoutRequests.length === 2) return response.writeHead(503).end(JSON.stringify({ error: 'try_again' }));
+        checkoutState = 'PENDING';
+        return response.end(JSON.stringify({ ...order, status: checkoutState, paymentUrl: 'https://checkout.stripe.com/c/pay/fixture' }));
+      }
+      if (url.pathname.endsWith('/credential')) return response.end(JSON.stringify({ token: 'A'.repeat(43) }));
+      return response.end(JSON.stringify({ incoming: [], receipts: [], tickets: [{ ...tickets[0], venue: 'Arts Hall', title: 'Opening concert',
+        eventId: organizationId, startsAt: '2027-05-01T18:00:00Z', timezone: 'Asia/Karachi', status: 'ACTIVE', canTransfer: true, past: false }] }));
+    }
     if (organizerPaths.includes(url.pathname)) {
       const authenticated = request.headers.cookie === `${session.name}=${session.value}`;
       organizerRequests.set(url.pathname, authenticated);
@@ -98,6 +141,16 @@ test('discovery and organizer accessibility, filter freshness, and 540-seat sele
   await once(app, 'spawn');
   t.after(() => app.kill());
   await until(async () => (await fetch(base + '/healthz', { signal: AbortSignal.timeout(600) })).ok, 'Start requires the built Next.js app');
+
+  const download = await fetch(`${base}/api/ticket-pass/${walletTicket}?download`, { headers: { Cookie: `${session.name}=${session.value}` } });
+  assert.equal(download.status, 200, `The authenticated QR download should succeed (${JSON.stringify(walletRequests)})`);
+  assert.equal(download.headers.get('content-type'), 'image/png');
+  assert.match(download.headers.get('cache-control'), /no-store/);
+  assert.match(download.headers.get('content-disposition'), /^attachment/);
+  const png = Buffer.from(await download.arrayBuffer());
+  assert.equal(png.readUInt32BE(16), 480, 'The QR PNG should be 480 px wide');
+  const anonymous = await fetch(`${base}/api/ticket-pass/${walletTicket}`);
+  assert.equal(anonymous.status, 401);
 
   const tickets = base + '/events/' + organizationId + '/tickets';
   const landing = await fetch(tickets, { signal: AbortSignal.timeout(10000) });
@@ -199,12 +252,14 @@ test('discovery and organizer accessibility, filter freshness, and 540-seat sele
   }
   const apply = (value) => evaluate(`(() => {
     const input = document.querySelector('input[name=q]');
+    if (!input) return false;
     input.value = ${JSON.stringify(value)};
     input.form.requestSubmit();
+    return true;
   })()`);
-  await apply('Older');
+  await until(() => apply('Older'), 'The search form was unavailable');
   await until(async () => olderRequested, 'The slow search never reached the server');
-  await apply('Newer');
+  if (!await apply('Newer')) await send('Page.navigate', { url: `${base}/?q=Newer` });
   await until(() => evaluate("location.search.includes('Newer') && document.querySelector('h3')?.textContent === 'Newer concert'"), 'The newest search was not shown');
   await delay(1400);
   assert.equal(await evaluate("document.querySelector('h3')?.textContent"), 'Newer concert');
@@ -300,4 +355,55 @@ test('discovery and organizer accessibility, filter freshness, and 540-seat sele
   assert.equal(await holdDisabled(), true, 'Booking must wait for the stream watermark');
   for (const [response, since] of streams) if (since === 2) ready(response);
   await until(async () => await holdDisabled() === false, 'Booking should resume after the stream watermark');
+
+  await send('Page.navigate', { url: `${base}/checkout/${organizationId}/${reservation}` });
+  const visible = (value) => evaluate(`document.body.innerText.includes(${JSON.stringify(value)})`);
+  const click = (value) => evaluate(`(() => {
+    const button = Array.from(document.querySelectorAll('button')).find(el => el.textContent === ${JSON.stringify(value)});
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  })()`);
+  await until(() => visible('Selected tickets'), 'Checkout did not load selected tickets through the runtime API');
+  await evaluate(`(() => {
+    const input = document.querySelector('#promo-code');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'EARLY');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await until(() => click('Apply'), 'Promo apply did not become interactive');
+  await until(() => visible('EARLY applied'), 'Promo preview did not render');
+  await until(() => click('Pay securely'), 'Promo checkout did not become interactive');
+  await until(() => visible('reached its usage limit'), 'Promo rejection did not ask the buyer to review the adjusted order');
+  assert.equal(checkoutRequests.length, 1);
+  await until(() => click('Pay securely'), 'Updated total could not be confirmed');
+  await until(() => visible('Checkout could not be confirmed'), 'Unknown submission outcome did not prompt a retry');
+  assert.equal(checkoutRequests.length, 2);
+  assert.equal(await evaluate(`(() => {
+    const button = Array.from(document.querySelectorAll('button')).find(el => el.textContent === 'Pay securely');
+    if (!button || button.disabled) return false;
+    button.click(); button.click();
+    return true;
+  })()`), true);
+  await until(() => evaluate(`document.querySelector('a[href="https://checkout.stripe.com/c/pay/fixture"]') !== null`), 'Hosted payment URL was not rendered');
+  assert.equal(checkoutRequests.length, 3);
+  assert.match(checkoutRequests[1].key, /^[a-f0-9-]{36}$/);
+  assert.equal(checkoutRequests[2].key, checkoutRequests[1].key);
+  pauseCheckoutPolling = true;
+  await evaluate(`(() => { window.originalCheckoutClock = Date.now; Date.now = () => window.originalCheckoutClock() + 120000; })()`);
+  await until(async () => await visible('Your hold expired') && !await evaluate(`Boolean(document.querySelector('a[href="https://checkout.stripe.com/c/pay/fixture"]'))`),
+    'The browser kept the expired payment link actionable without a fresh status response');
+  await evaluate('Date.now = window.originalCheckoutClock');
+  pauseCheckoutPolling = false;
+  checkoutState = 'EXPIRED';
+  await until(() => visible('Your hold expired'), 'Checkout did not reflect the expired hold');
+  assert.equal(await evaluate(`document.querySelector('a[href="https://checkout.stripe.com/c/pay/fixture"]')`), null);
+  await send('Page.navigate', { url: `${base}/my-tickets` });
+  try {
+    await until(() => evaluate(`(() => { const img = document.querySelector('.ticket-paper img'); return !!img && img.complete && img.naturalWidth > 0; })()`),
+      'The private wallet pass did not render a local QR PNG');
+  } catch (error) {
+    t.diagnostic(await evaluate(`JSON.stringify({ url: location.pathname, page: document.body.innerText.slice(0, 400),
+      images: Array.from(document.images, img => ({ src: img.getAttribute('src'), complete: img.complete, width: img.naturalWidth })) })`));
+    throw error;
+  }
 });

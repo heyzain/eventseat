@@ -335,10 +335,35 @@ function EventEditor({ org, approved, venues, events }: { org: string; approved:
           <button className="event-button" type="submit" disabled={state.pending}>Apply action</button>
         </form>}
       </div>}
+      {event && approved && <PromoConfiguration key={`promo-${event.id}`} endpoint={`${origin}/${event.id}/promo`} />}
       {event && event.status !== 'DRAFT' && approved && <StaffAssignment key={event.id} eventId={event.id} />}
       <Feedback state={state} />
     </Panel>
   );
+}
+
+function PromoConfiguration({ endpoint }: { endpoint: string }) {
+  const { state, run } = usePublishingRequest();
+  return <form className="organizer-form" onSubmit={(submission) => {
+    const data = formValues(submission);
+    void run(async (request) => {
+      await request(endpoint, 'POST', { code: field(data, 'code'), discountBps: Number(field(data, 'percent')) * 100,
+        usageLimit: Number(field(data, 'usage')), perBuyerLimit: Number(field(data, 'perBuyer')),
+        endsAt: field(data, 'endsAt'), active: data.get('active') === 'on' });
+    }, 'Promo code saved.');
+  }}>
+    <fieldset className="organizer-form">
+      <legend>Promo code</legend>
+      <label>Code<input name="code" required maxLength={32} pattern="[A-Za-z0-9_\-]+" /></label>
+      <label>Discount percent<input name="percent" type="number" min="1" max="100" required /></label>
+      <label>Total uses<input name="usage" type="number" min="1" max="1000000" required /></label>
+      <label>Uses per buyer<input name="perBuyer" type="number" min="1" max="1000000" defaultValue="1" required /></label>
+      <label>Expiry with timezone (optional)<input name="endsAt" placeholder="2027-02-01T18:00:00+05:00" /></label>
+      <label className="check-label"><input name="active" type="checkbox" defaultChecked /> Active</label>
+      <button type="submit" className="event-button" disabled={state.pending}>Save promo code</button>
+    </fieldset>
+    <Feedback state={state} />
+  </form>;
 }
 
 function StaffAssignment({ eventId }: { eventId: string }) {

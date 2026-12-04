@@ -37,6 +37,7 @@ export const reservationItems = pgTable('reservation_items', {
   currency: text().notNull(),
 }, (t) => [
   unique().on(t.reservationId, t.eventSeatId, t.sectionId, t.tierId).nullsNotDistinct(),
+  unique().on(t.id, t.reservationId),
   foreignKey({ columns: [t.reservationId, t.eventId], foreignColumns: [reservations.id, reservations.eventId] }),
   foreignKey({ columns: [t.eventSeatId, t.eventId], foreignColumns: [eventSeats.id, eventSeats.eventId] }),
   foreignKey({ columns: [t.tierId, t.eventId], foreignColumns: [ticketTiers.id, ticketTiers.eventId] }),
