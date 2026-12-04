@@ -9,6 +9,13 @@ export async function limitAccountRequest(url: string, operation: string, addres
   const timeout = setTimeout(() => { if (client.isOpen) client.destroy(); }, 2000);
   try {
     await client.connect();
+    if (operation === 'reserve-inventory') {
+      const count = await client.eval(counter, {
+        keys: ['eventseat:inventory:buyer:' + tokenHash(email)], arguments: ['60'],
+      });
+      if (Number(count) > 12) throw new AccessError(429, 'reservation_rate_limited');
+      return;
+    }
     const keys = ['address:' + address];
     if (email) keys.push('account:' + email);
     const counts = await Promise.all(keys.map((key) => client.eval(counter, {

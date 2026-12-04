@@ -4,6 +4,8 @@ import { venueStore } from '../../packages/db/src/venue-store.ts';
 import { eventPublishingStore } from '../../packages/db/src/event-publishing-store.ts';
 import { discoveryStore } from '../../packages/db/src/discovery-store.ts';
 import { discoveryFilters } from '../../packages/contracts/src/discovery.ts';
+import { reservationStore } from '../../packages/db/src/reservation-store.ts';
+import { randomUUID } from 'node:crypto';
 
 export async function publishingFlows(t, { schema, owner, apiUrl, orgB, user }) {
   const pool = new Pool({ connectionString: apiUrl.href, options: '-c search_path=' + schema });
@@ -79,7 +81,12 @@ export async function publishingFlows(t, { schema, owner, apiUrl, orgB, user }) 
   assert.deepEqual((await discover.list({ ...filters, city: 'Karachi' })).items, []);
   assert.equal((await discover.details(first.id)).description, draft.description);
   await assert.rejects(events.save(actor, org, first.id, { ...draft, versionId: second.id }), { status: 409 });
-  await owner.query("UPDATE event_seats SET status='SOLD' WHERE event_id=$1", [first.id]);
+  await owner.query('UPDATE users SET email_verified_at=clock_timestamp() WHERE id=$1', [user]);
+  const seat = (await owner.query('SELECT id FROM event_seats WHERE event_id=$1', [first.id])).rows[0].id;
+  const reservations = reservationStore(pool);
+  const hold = await reservations.reserve(first.id, user, randomUUID(), { seatIds: [seat], generalAdmission: [] });
+  await reservations.beginCheckout(first.id, hold.id, user);
+  assert.equal(await reservations.confirmInventory(first.id, hold.id), true);
   await owner.query("UPDATE event_inventory SET sold_quantity=capacity WHERE event_id=$1", [first.id]);
   assert.equal((await discover.details(first.id)).status, 'SOLD_OUT');
   await assert.rejects(owner.query("UPDATE event_seats SET id=gen_random_uuid() WHERE event_id=$1", [first.id]), { code: '23514' });

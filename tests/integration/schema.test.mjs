@@ -51,15 +51,16 @@ test('fresh migration, replay, tenant constraints and least-privilege roles', { 
 
   const expectedTables = [
     '__drizzle_migrations', 'account_mail', 'account_sessions', 'account_tokens', 'audit_log',
-    'event_inventory', 'event_seats', 'event_staff_assignments', 'events', 'ga_tier_inventory', 'organization_invites', 'organization_members',
-    'organizations', 'seat_map_versions', 'ticket_tiers', 'users', 'venue_seats', 'venue_sections', 'venues',
+    'event_inventory', 'event_seats', 'event_staff_assignments', 'events', 'ga_tier_inventory', 'inventory_outbox', 'inventory_revisions',
+    'organization_invites', 'organization_members', 'organizations', 'reservation_items', 'reservations', 'seat_allocations',
+    'seat_map_versions', 'ticket_tiers', 'users', 'venue_seats', 'venue_sections', 'venues',
   ];
   const tables = await owner.query(
     "SELECT table_name FROM information_schema.tables WHERE table_schema = $1 ORDER BY table_name",
     [schema],
   );
   assert.deepEqual(tables.rows.map((row) => row.table_name), expectedTables);
-  assert.equal((await owner.query('SELECT count(*)::integer AS total FROM __drizzle_migrations')).rows[0].total, 4);
+  assert.equal((await owner.query('SELECT count(*)::integer AS total FROM __drizzle_migrations')).rows[0].total, 6);
 
   await api.connect();
   await worker.connect();
