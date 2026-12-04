@@ -35,7 +35,24 @@ jobs:
           npm run start:worker > worker.log 2>&1 &
           npm run smoke
       - name: Verify discovery in Chrome
-        run: BROWSER_EXECUTABLE="$(command -v google-chrome)" npm run test:e2e
+        run: |
+          CHROME_BIN="$(command -v google-chrome)"
+          export CHROME_BIN
+          export CHROME_LOG="$RUNNER_TEMP/eventseat-chrome.log"
+          launcher="$RUNNER_TEMP/eventseat-chrome"
+          cat > "$launcher" <<'EOF'
+          #!/usr/bin/env bash
+          exec "$CHROME_BIN" --no-sandbox --disable-dev-shm-usage \
+            --enable-logging=stderr "$@" >>"$CHROME_LOG" 2>&1
+          EOF
+          chmod +x "$launcher"
+          "$CHROME_BIN" --version
+          if ! BROWSER_EXECUTABLE="$launcher" npm run test:e2e; then
+            if [[ -f "$CHROME_LOG" ]]; then
+              cat "$CHROME_LOG"
+            fi
+            exit 1
+          fi
         env:
           INVENTORY_PROFILE: '1'
       - if: failure()
