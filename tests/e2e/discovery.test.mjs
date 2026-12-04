@@ -17,7 +17,7 @@ async function until(read, message) {
   throw new Error(message);
 }
 
-test('discovery keyboard access, responsive layout, and newest filter wins', { timeout: 65000 }, async (t) => {
+test('discovery and organizer accessibility, filter freshness, and 540-seat selection profiling', { timeout: 90000 }, async (t) => {
   const chrome = process.env.BROWSER_EXECUTABLE;
   assert.ok(chrome, 'Set BROWSER_EXECUTABLE to Chromium or Chrome');
   let olderRequested = false;
@@ -26,6 +26,15 @@ test('discovery keyboard access, responsive layout, and newest filter wins', { t
     `/api/organizations/${organizationId}/events`];
   const organizerRequests = new Map();
   const session = { name: 'eventseat_session', value: 'synthetic-e2e' };
+  const inventoryPath = `/api/events/${organizationId}/inventory`;
+  const streams = new Map();
+  const seatStatuses = new Map();
+  let snapshotReads = 0;
+  let revision = 0;
+  const ready = (response) => response.write(`event: ready\ndata: ${JSON.stringify({ revision, bookable: true })}\n\n`);
+  const delta = (response, id, seats) => response.write(
+    `id: ${id}\nevent: inventory\ndata: ${JSON.stringify({ seats, refresh: false })}\n\n`,
+  );
   const mock = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     const q = url.searchParams.get('q');
@@ -50,7 +59,29 @@ test('discovery keyboard access, responsive layout, and newest filter wins', { t
       startsAt: '2027-05-01T18:00:00Z', endsAt: '2027-05-01T21:00:00Z', currency: 'PKR',
       status: 'ON_SALE', priceMinor: 50000, maxPriceMinor: 100000,
     }];
-    response.setHeader('Content-Type', 'application/json');
+    if (url.pathname === '/api/discover/' + organizationId) {
+      return response.end(JSON.stringify({ ...items[0], description: 'Live performance at Arts Hall' }));
+    }
+    if (url.pathname === inventoryPath + '/stream') {
+      response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+      response.write(': connected\n\n');
+      streams.set(response, Number(request.headers['last-event-id'] ?? url.searchParams.get('since')));
+      response.once('close', () => streams.delete(response));
+      if (revision === 0) ready(response);
+      return;
+    }
+    if (url.pathname === inventoryPath) {
+      snapshotReads += 1;
+      const sections = ['Orchestra', 'Mezzanine', 'Balcony'].map((name, i) => ({ id: String(i), name, stand: 'Main', type: 'RESERVED' }));
+      const seats = sections.flatMap(({ id }) => Array.from({ length: 180 }, (_, i) => ({
+        id: id + '-' + i, sectionId: id, tierId: 'main', row: String(Math.floor(i / 18) + 1), number: String(i % 18 + 1),
+        x: i % 18 * 24, y: Math.floor(i / 18) * 24, accessible: i === 0, status: seatStatuses.get(id + '-' + i) ?? 'AVAILABLE',
+      })));
+      return response.end(JSON.stringify({ revision, serverTime: new Date().toISOString(), currency: 'PKR',
+        sections, seats, tiers: [{ id: 'main', name: 'Main', color: '#C5F59B', priceMinor: 50000, available: null }],
+        generalAdmission: [], bookable: true,
+      }));
+    }
     response.end(JSON.stringify({ items, hasMore: false }));
   });
   mock.listen(0, '127.0.0.1');
@@ -67,6 +98,34 @@ test('discovery keyboard access, responsive layout, and newest filter wins', { t
   await once(app, 'spawn');
   t.after(() => app.kill());
   await until(async () => (await fetch(base + '/healthz', { signal: AbortSignal.timeout(600) })).ok, 'Start requires the built Next.js app');
+
+  const tickets = base + '/events/' + organizationId + '/tickets';
+  const landing = await fetch(tickets, { signal: AbortSignal.timeout(10000) });
+  assert.equal(landing.status, 200);
+  assert.equal((await landing.text()).match(/data-seat-id="/g)?.length, 540);
+  const snapshot = await fetch(base + inventoryPath, { signal: AbortSignal.timeout(5000) });
+  assert.equal(snapshot.status, 200, 'The snapshot should use the configured runtime inventory upstream');
+  assert.equal((await snapshot.json()).seats.length, 540);
+  const stream = await fetch(base + inventoryPath + '/stream?since=99', {
+    headers: { 'Last-Event-ID': '0' }, signal: AbortSignal.timeout(5000),
+  });
+  assert.match(stream.headers.get('content-type'), /^text\/event-stream/);
+  const reader = stream.body.getReader();
+  try {
+    const decoder = new TextDecoder();
+    let frames = '';
+    while (!frames.includes('event: ready\n')) {
+      const { done, value } = await reader.read();
+      assert.equal(done, false);
+      frames += decoder.decode(value, { stream: true });
+    }
+    assert.match(frames, /"revision":0,"bookable":true/);
+    await until(async () => [...streams.values()].includes(0), 'Upstream did not receive the resume cursor');
+  } finally {
+    await reader.cancel();
+  }
+  await until(async () => streams.size === 0, 'Canceling the proxy stream should release the upstream connection');
+  t.diagnostic('Built Next.js HTTP checks passed for 540 SSR seats, snapshot, SSE readiness, and upstream cancellation.');
 
   const profile = await mkdtemp(join(tmpdir(), 'eventseat-browser-'));
   const browser = spawn(chrome, ['--headless', '--disable-dev-shm-usage', '--no-first-run', '--remote-debugging-port=0',
@@ -105,8 +164,8 @@ test('discovery keyboard access, responsive layout, and newest filter wins', { t
       socket.send(JSON.stringify({ id, method, params }));
     });
   }
-  async function evaluate(expression) {
-    const result = await send('Runtime.evaluate', { expression, returnByValue: true });
+  async function evaluate(expression, awaitPromise = false) {
+    const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise });
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
     return result.result.value;
   }
@@ -165,9 +224,80 @@ test('discovery keyboard access, responsive layout, and newest filter wins', { t
     assert.equal(organizerRequests.get(path), true, `Organizer API did not receive the session at ${path}`);
   }
   assert.equal(await evaluate("document.querySelector('h1')?.textContent"), 'Organizer workspace');
-  assert.equal(await evaluate(`Array.from(document.querySelectorAll('.organizer-panel input[name=name]')).some(
-    (input) => input.getClientRects().length > 0 && Array.from(input.labels).some((label) => label.textContent.trim() === 'Venue name')
-  )`), true, 'Organizer did not render the labelled Venue name field');
+  const readVenueField = () => evaluate(`Array.from(document.querySelectorAll('.organizer-panel input[name=name]')).map(
+    (input) => ({
+      visible: input.getClientRects().length > 0 && getComputedStyle(input).visibility === 'visible',
+      labels: Array.from(input.labels ?? [], (label) => label.textContent.replace(/\\s+/g, ' ').trim()),
+    })
+  )`);
+  try {
+    await until(async () => (await readVenueField()).some(({ visible, labels }) => visible && labels.includes('Venue name')),
+      'Organizer did not render the labelled Venue name field');
+  } catch (error) {
+    const fields = await readVenueField();
+    const headings = await evaluate("Array.from(document.querySelectorAll('main h1, main h2, main [role=alert]'), (node) => node.textContent.trim())");
+    t.diagnostic(`Organizer render on failure: ${JSON.stringify({ fields, headings })}`);
+    throw error;
+  }
   assert.equal(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true);
   assert.equal(await evaluate("Array.from(document.querySelectorAll('.organizer-panel input,.organizer-panel select')).every((input) => input.labels.length > 0)"), true);
+
+  await send('Page.navigate', { url: tickets });
+  await until(() => evaluate("document.readyState === 'complete' && document.querySelectorAll('[data-seat-id]').length === 540"), '540-seat fixture did not render');
+  await until(() => evaluate("document.querySelector('.ticket-map-heading [role=status]')?.textContent === 'Live availability'"),
+    'Seat picker did not receive the initial stream readiness marker');
+  assert.equal(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true);
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 800, deviceScaleFactor: 1, mobile: false });
+  assert.equal(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true);
+  await evaluate("document.querySelector('[data-seat-id]').focus()");
+  await pressKey('ArrowRight', 39);
+  assert.equal(await evaluate("document.activeElement.getAttribute('data-seat-id')"), '0-1');
+  const measurements = await evaluate(`(async () => {
+    const timing = [];
+    const touched = new Set();
+    const seat = document.querySelector('[data-seat-id="0-1"]');
+    const inspect = (records) => records.forEach(record => touched.add(record.target.dataset.seatId));
+    const observer = new MutationObserver(inspect);
+    observer.observe(document.querySelector('.ticket-arena'), { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] });
+    performance.clearMeasures('eventseat:seat-map-commit');
+    const frame = () => new Promise(done => requestAnimationFrame(done));
+    for (let trial = 0; trial < 12; trial++) {
+      const start = performance.now();
+      seat.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await frame();
+      await frame();
+      if (seat.getAttribute('aria-pressed') !== String(trial % 2 === 0)) return null;
+      timing.push(performance.now() - start);
+    }
+    inspect(observer.takeRecords());
+    observer.disconnect();
+    const commits = performance.getEntriesByName('eventseat:seat-map-commit').map(entry => entry.duration);
+    return { touched: Array.from(touched), timing, commits };
+  })()`, true);
+  assert.ok(measurements, 'Every keyboard toggle should update the selected seat');
+  assert.deepEqual(measurements.touched, ['0-1']);
+  if (process.env.INVENTORY_PROFILE === '1') assert.ok(measurements.commits.length >= 12, 'React profiler should observe all selection commits');
+  const p95 = (values) => [...values].sort((a, b) => a - b)[Math.ceil(values.length * .95) - 1]?.toFixed(2);
+  t.diagnostic(`540 seats, 12 keyboard toggles, one distinct seat DOM node changed. Two-frame p95 ${p95(measurements.timing)} ms. React commit p95 ${p95(measurements.commits) ?? 'unavailable'} ms.`);
+
+  const readsBeforeDelta = snapshotReads;
+  revision = 1;
+  seatStatuses.set('0-4', 'HELD');
+  for (const response of streams.keys()) {
+    delta(response, revision, [{ id: '0-4', status: 'HELD' }]);
+    delta(response, revision, [{ id: '0-4', status: 'SOLD' }]);
+  }
+  const status = (id) => evaluate(`document.querySelector('[data-seat-id="${id}"]')?.dataset.status`);
+  await until(async () => await status('0-4') === 'HELD', 'A contiguous delta did not update the seat');
+  assert.equal(snapshotReads, readsBeforeDelta, 'A contiguous seat-only delta should avoid a snapshot');
+  revision = 2;
+  seatStatuses.set('0-5', 'SOLD');
+  for (const response of streams.keys()) response.end();
+  await until(async () => await status('0-5') === 'SOLD' && [...streams.values()].includes(2), 'Reconnect did not fetch and subscribe from the latest snapshot');
+  const holdDisabled = () => evaluate("Array.from(document.querySelectorAll('.ticket-summary button')).find(el => el.textContent === 'Hold tickets')?.disabled");
+  await evaluate("document.querySelector('[data-seat-id=\"0-1\"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))");
+  await until(() => evaluate("document.querySelector('[data-seat-id=\"0-1\"]')?.getAttribute('aria-pressed') === 'true'"), 'Selection was lost after reconnect');
+  assert.equal(await holdDisabled(), true, 'Booking must wait for the stream watermark');
+  for (const [response, since] of streams) if (since === 2) ready(response);
+  await until(async () => await holdDisabled() === false, 'Booking should resume after the stream watermark');
 });

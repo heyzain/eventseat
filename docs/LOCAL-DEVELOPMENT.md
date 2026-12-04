@@ -58,3 +58,9 @@ For local capture only, the worker places verification and reset messages in `ar
 The organizer workspace is at `/organizer`. The account can create an organization, a venue and a layout draft. Save the layout before publishing its immutable version. Use that version to configure every section's pricing, save the event draft, then publish it from an approved organization. CI uses disposable organization approval fixtures. Production approval remains an admin operation.
 
 The public catalog is at `/`. Use the URL-backed search and category filters, then open an event's details. The Chrome smoke test can run after `npm run build`. Set `BROWSER_EXECUTABLE` to a local Chrome or Chromium executable and run `npm run test:e2e`. The test starts its own Next.js process and uses an isolated browser profile and synthetic service responses. Verify CI also runs the real PostgreSQL publishing and discovery assertions.
+
+## Step 4 inventory and realtime
+
+Run `npm run test:concurrency` against the disposable PostgreSQL fixture to exercise reservation contention, expiry, caps and SSE recovery. Set `REDIS_URL` to a local or disposable Redis instance to exercise the worker-to-API Pub/Sub round trip and run the account integration suite. Booking has a Redis-backed buyer throttle. Per-client IP throttling behind the public proxy still needs trusted ingress configuration.
+
+For React render measurements, set `INVENTORY_PROFILE=1` for both `npm run build` and `npm run test:e2e`. The browser test prints the p95 selection commit and interaction-to-two-frames timings on a 540-seat fixture and checks that one seat DOM node changes. It also verifies that holds stay disabled during reconnect until the browser has synchronized to the stream watermark.

@@ -25,6 +25,7 @@ export default async function EventPage({ params }: { params: Promise<{ id: stri
             <p className="whitespace-pre-wrap">{event.description}</p>
             <p className="font-semibold text-accent">{price(event, event.priceMinor)}
               {event.maxPriceMinor > event.priceMinor && ' – ' + price(event, event.maxPriceMinor)}</p>
+            <Link className="event-button" href={`/events/${event.id}/tickets`}>Select tickets</Link>
           </article>}
       </main>
     </>
